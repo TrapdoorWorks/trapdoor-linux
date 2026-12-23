@@ -60,7 +60,7 @@ A short result file in plain words is written to the stick, apart from the detai
 
 | Piece | Today |
 |---|---|
-| NAND backup, verified | written and tested against a stand-in chip, not yet run on a machine |
+| NAND backup, verified | proven on one machine |
 | Restore of a whole-chip image | proven on one machine. It does not yet move data away from a bad block |
 | One guided PC program | `pc.py` has two command line steps |
 | Confirmation on the PC | an `ERASE` file on the stick, and a second run |
@@ -80,8 +80,7 @@ A short result file in plain words is written to the stick, apart from the detai
 
 ## Order of work
 
-1. Prove the backup on a machine.
-2. Fitting a backup around bad blocks.
-3. Lights and the result file.
-4. The guided program.
-5. Pictures and a written guide.
+1. Fitting a backup around bad blocks.
+2. Lights and the result file.
+3. The guided program.
+4. Pictures and a written guide.

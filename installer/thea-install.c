@@ -374,7 +374,7 @@ static void backup(const char *file)
 {
 	static uint8_t raw[BLOCK_RAW];
 	static uint32_t sum[BLOCKS];
-	char part[1024], notes[1024];
+	char part[1024], notes[1024], details[1024];
 	struct tally t = { 0 };
 	unsigned skipped = 0;
 	if (!access(file, F_OK)) die("there is already a file of that name: a backup is never written over");
@@ -399,9 +399,16 @@ static void backup(const char *file)
 		if (fread(raw, 1, sizeof raw, f) != sizeof raw || crc32_of(raw, sizeof raw) != sum[b]) die("the backup did not save correctly");
 	fclose(f);
 	if (rename(part, file)) die("cannot name the backup");
-	printf("backup saved and checked: %lu pages good, %lu repaired (%lu bits), %lu blank\n", t.clean, t.fixed, t.bits, t.blank);
-	printf("%lu pages have no error correction this tool reads: saved as %u reads agreed (%lu of them unsteady)\n", t.unchecked, VOTES, t.unsteady);
-	printf("%u bad blocks left out\n", skipped);
+	/* the numbers are for whoever is diagnosing: on screen they would only worry an owner */
+	snprintf(details, sizeof details, "%s.details", file);
+	FILE *d = fopen(details, "w");
+	if (d) {
+		fprintf(d, "%lu pages good as read\n%lu pages repaired by error correction (%lu bits): normal for NAND\n%lu blank pages\n", t.clean, t.fixed, t.bits, t.blank);
+		fprintf(d, "%lu pages in a format without error correction this tool reads, saved as %u reads agreed (%lu unsteady)\n", t.unchecked, VOTES, t.unsteady);
+		fprintf(d, "%u bad blocks left out\n", skipped);
+		fclose(d);
+	}
+	printf("Your backup is complete and checked.\n");
 }
 
 /* the marks on the chip, plus the table an earlier install left (blocks that failed in use carry no mark) */
@@ -435,8 +442,8 @@ static void scan(const char *out)
 	for (unsigned b = 0; b < BLOCKS; b++)
 		if (bad[b]) { fprintf(f, "%u\n", b); total++; }
 	if (fclose(f)) die("cannot write the list");
-	printf("bad blocks: %u (%u marked on the chip, %u more from an earlier install, %u more from your list)\n",
-	       total, marks, stored, total - marks - stored);
+	printf("%u blocks of the NAND are set aside as unusable. That is normal; they are left alone.\n", total);
+	printf("(%u marked on the chip, %u more from an earlier install, %u more from your list)\n", marks, stored, total - marks - stored);
 }
 
 static void mkvol(const char *dev, const char *name, const char *bytes)

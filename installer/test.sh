@@ -111,9 +111,9 @@ gcc -O2 -Wall -Werror -I"$REPO/kernel/nand/ftl" -o "$W/pages" "$W/pages.c" "$REP
 "$W/pages" "$W/chip" "$W/want"
 echo 1536 > "$W/bad"
 rm -f "$W/backup" "$W/backup.part"
-run backup "$W/backup" | tee "$W/backup.log"
+run backup "$W/backup"
 cmp "$W/backup" "$W/want" || fail "the backup is not the clean image"
-grep -q " 5 repaired\|, 4 repaired" "$W/backup.log" || fail "the flipped bits were not reported"
+grep -q "^4 pages repaired" "$W/backup.details" || fail "the flipped bits were not reported"
 [ "$(wc -l < "$W/backup.unchecked")" = 64 ] || fail "block 0 should be the only unchecked pages"
 run backup "$W/backup" && fail "wrote over a backup"
 # and it goes back: onto an erased chip, then compared

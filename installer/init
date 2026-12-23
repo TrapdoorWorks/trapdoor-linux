@@ -48,7 +48,7 @@ find_bad() {
   extra=; [ -f $S/bad-blocks.txt ] && extra="--bad $S/bad-blocks.txt"
   step "finding the bad blocks"
   thea-install $extra scan $B || { fail "the scan"; return 1; }
-  cat $B; cp $B $S/bad-blocks-found.txt
+  cp $B $S/bad-blocks-found.txt
 }
 
 # This machine's backup on the stick, made now if there is none. Named after the SoC's serial number, so that a stick used

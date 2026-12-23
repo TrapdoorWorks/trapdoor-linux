@@ -1,7 +1,7 @@
 # Installer
 
-**It erases the whole NAND.** Restoring a whole-chip image and the check-only run have been done on one machine.
-**Installing Linux has not been run yet, and neither has the backup on a machine.**
+**It erases the whole NAND.** The backup, restoring a whole-chip image and the check-only run have been done on one
+machine. **Installing Linux has not been run yet.**
 
 You need a PC with Python and `sunxi-fel` (from sunxi-tools), a USB cable to the machine's OTG port, a FAT32 or exFAT USB
 stick, and the files the CI build packs as `system`.
@@ -19,7 +19,9 @@ is the way back, and it holds that machine's own software, so it is not for shar
 checked and kept, never replaced. To take only a backup: `python installer/pc.py stick <system dir> <stick> --backup`.
 
 Bit errors found on the way are corrected in the file. Pages in a format the tool cannot check (boot0 among them) are
-saved as repeated reads agreed, and listed in `backup-<id>.raw.unchecked`.
+saved as repeated reads agreed, and listed in `backup-<id>.raw.unchecked`. The counts are in `backup-<id>.raw.details`.
+On the machine it was tried on, a restored stock system gave 94 repaired pages and 1,536 unchecked ones (boot0 and two
+areas the stock system keeps for itself), with the same partition contents as the image that had been restored.
 
 ## Restoring a whole-chip image
 
