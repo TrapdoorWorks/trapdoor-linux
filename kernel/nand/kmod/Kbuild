@@ -1,0 +1,8 @@
+# Out-of-tree module: make -C <kernel build dir> M=$PWD modules   (see Makefile)
+obj-m += thea_nand_blk.o
+thea_nand_blk-y := thea_blk.o thea_fresh.o thea_nfc.o thea_pipe.o thea_nand_lib.o thea_vote_lib.o
+# the MTD device only where the kernel has MTD, so the module still loads on one without
+ifneq ($(CONFIG_MTD),)
+thea_nand_blk-y += thea_mtd.o
+endif
+ccflags-y += -I$(src)/../ftl

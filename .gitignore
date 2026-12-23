@@ -26,3 +26,4 @@ out/
 Module.symvers
 modules.order
 *.stream
+work/

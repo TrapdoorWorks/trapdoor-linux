@@ -11,3 +11,5 @@ First audience: people comfortable opening the case.
 - [ ] no SSH keys or passwords built in; root SSH off
 - [ ] install guide with photos of how to reach USB boot mode
 - [ ] tried by someone other than us
+- [ ] random numbers come from the hardware on every machine (no fixed seed in the build; still to be checked from a NAND boot)
+- [ ] SSH host keys are made on each machine, never built into the image
