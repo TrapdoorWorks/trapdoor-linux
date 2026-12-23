@@ -90,8 +90,42 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+  mesa:
+    name: Mesa without LLVM
+    runs-on: ubuntu-24.04-arm
+    container: debian:trixie
+    steps:
+      - name: Install tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates git
+      - uses: actions/checkout@v7
+      # a new Mesa in Debian, or a change to the script, builds it again
+      - name: Which Mesa
+        id: which
+        run: |
+          sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/debian.sources
+          apt-get update
+          echo "version=$(apt-cache showsrc mesa | sed -n 's/^Version: //p' | sort -V | tail -n1)" >> "$GITHUB_OUTPUT"
+          sed -i 's/^Types: deb deb-src$/Types: deb/' /etc/apt/sources.list.d/debian.sources
+      - uses: actions/cache@v6
+        id: mesa
+        with:
+          path: work/mesa
+          key: mesa-v1-${{ steps.which.outputs.version }}-${{ hashFiles('rootfs/mesa.sh') }}
+      - name: Build
+        if: steps.mesa.outputs.cache-hit != 'true'
+        run: bash rootfs/mesa.sh work/mesa
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mesa
+          path: work/mesa/
+          if-no-files-found: error
+          retention-days: 14
+
   root:
     name: root file system
+    needs: mesa
     runs-on: ubuntu-24.04-arm
     container:
       image: debian:trixie
@@ -104,12 +138,16 @@ jobs:
           apt-get install -y --no-install-recommends ca-certificates git curl wget gcc libc6-dev make python3 xz-utils gpgv \
             debian-archive-keyring mtd-utils
       - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: mesa
+          path: work/mesa
 
       # without the kernel's modules, so that this need not wait for the kernel
       - name: First stage
         run: |
           mkdir -p logs
-          bash rootfs/build.sh work/root - work/first-stage.tar.gz 2>&1 | tee logs/first-stage.log
+          MESA_DEBS=$PWD/work/mesa bash rootfs/build.sh work/root - work/first-stage.tar.gz 2>&1 | tee logs/first-stage.log
 
       - name: Second stage
         run: |
@@ -123,7 +161,9 @@ jobs:
           cp /etc/resolv.conf "$T/etc/resolv.conf"
           THEA_TRIM=0 chroot "$T" /bin/sh /finish.sh 2>&1 | tee logs/finish.log
           # what a usable tree must have
-          chroot "$T" dpkg-query -W amiberry sudo dropbear-bin
+          chroot "$T" dpkg-query -W amiberry sudo dropbear-bin mesa-libgallium
+          if chroot "$T" dpkg-query -W 'libllvm*' 2>/dev/null; then echo "LLVM is still there"; exit 1; fi
+          if chroot "$T" sh -c 'cd /usr/lib/aarch64-linux-gnu && ldd ./libgallium-*.so ./libEGL_mesa.so.0 ./libGLX_mesa.so.0 ./gbm/dri_gbm.so ./dri/libdril_dri.so' | grep 'not found'; then exit 1; fi
           umount -R -l "$T/dev"
           # Debian's second stage may have unmounted /proc already
           if mountpoint -q "$T/proc"; then umount -l "$T/proc"; fi

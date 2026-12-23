@@ -6,9 +6,10 @@
 # With - for the kernel output the modules are left out; add-modules.sh puts them in later.
 # Needs: curl wget gpgv xz dpkg unshare make python3, aarch64-linux-gnu-gcc, and Debian's archive keyring (KEYRING=path, default below).
 # Downloads from MIRROR (signatures checked) and Amiberry from its releases on GitHub (checksum checked).
+# MESA_DEBS=<directory> takes the Mesa packages built by mesa.sh in place of Debian's.
 # ONLY_OURS=1 adds our part to a tree that is already there (no download), for working on the scripts.
 set -euo pipefail
-[ $# = 3 ] || { sed -n 's/^# \{0,1\}//; 2,9p' "$0"; exit 2; }
+[ $# = 3 ] || { sed -n 's/^# \{0,1\}//; 2,10p' "$0"; exit 2; }
 here=$(cd "$(dirname "$0")" && pwd)
 W=$(realpath -m "$1"); K=$2; [ "$K" = - ] || K=$(realpath "$K"); OUT=$(realpath -m "$3")
 KEYRING=${KEYRING:-/usr/share/keyrings/debian-archive-keyring.gpg}
@@ -75,6 +76,8 @@ ours() {
 [ -n "${ONLY_OURS:-}" ] || first_stage
 ours
 amiberry
+rm -rf "$R/root/mesa"
+[ -z "${MESA_DEBS:-}" ] || { mkdir "$R/root/mesa"; cp "$MESA_DEBS"/*.deb "$R/root/mesa/"; }
 mkdir -p "$(dirname "$OUT")"
 tar -C "$R" --numeric-owner --owner=0 --group=0 --exclude='./dev/*' --exclude='./proc/*' --exclude='./sys/*' -czf "$OUT" .
 echo "tree: $(du -sh "$R" | cut -f1)   tar: $(du -h "$OUT" | cut -f1)"

@@ -12,11 +12,15 @@ M=http://deb.debian.org/debian
 printf 'deb %s trixie main\ndeb %s trixie-updates main\ndeb http://security.debian.org/debian-security trixie-security main\n' \
   $M $M > /etc/apt/sources.list
 # Amiberry and the graphics libraries it draws with, without manuals and translations
+# (/root/mesa holds Mesa built without LLVM, when the build was given one)
+mesa=$(ls /root/mesa/*.deb 2>/dev/null || true)
 apt-get -o APT::Sandbox::User=root update
 apt-get -o APT::Sandbox::User=root -o Dpkg::Options::=--path-exclude=/usr/share/man/* -o Dpkg::Options::=--path-exclude=/usr/share/locale/* \
   -o Dpkg::Options::=--path-exclude=/usr/share/doc/* -o Dpkg::Options::=--path-include=/usr/share/doc/*/copyright \
-  install -y --no-install-recommends /root/amiberry/*.deb libgl1 libegl1 libgles2 libgbm1 libgl1-mesa-dri libegl-mesa0
-rm -rf /root/amiberry /usr/sbin/policy-rc.d
+  install -y --no-install-recommends /root/amiberry/*.deb $mesa libgl1 libegl1 libgles2 libgbm1 libgl1-mesa-dri libegl-mesa0
+# held, or an upgrade would put Debian's Mesa and LLVM back; "apt-mark unhold" them to get Mesa updates that way
+[ -z "$mesa" ] || apt-mark hold mesa-libgallium libgl1-mesa-dri libegl-mesa0 libglx-mesa0 libgbm1
+rm -rf /root/amiberry /root/mesa /usr/sbin/policy-rc.d
 id "$U" >/dev/null 2>&1 || useradd -m -s /bin/bash -G sudo,audio,video,input "$U"
 mkdir -p /usr/local/share/consolefonts
 gzip -dc /usr/share/consolefonts/Uni2-Terminus32x16.psf.gz > /usr/local/share/consolefonts/ter16x32.psf
