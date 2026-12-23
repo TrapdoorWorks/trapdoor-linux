@@ -1,0 +1,106 @@
+#!/bin/busybox sh
+# Startup ramdisk: load the display, USB and NAND drivers, mount the root on the NAND and switch to it. It changes nothing in
+# that root: the services live in the root itself (rootfs/files).
+# Kernel command line:  thea.nosplash  no splash screen      thea.noupper  do not touch the writable NAND area
+/bin/busybox --install -s /bin
+export PATH=/bin:/sbin
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev
+say() { echo "[thea-init] $*"; echo "[thea-init] $*" > /dev/kmsg 2>/dev/null; }
+# front LEDs while there may be no picture (needs iomem=relaxed): power, then + floppy, then + hdd
+mark() { devmem 0x07022000 32 0x11717777 >/dev/null 2>&1; devmem 0x07022010 32 $1 >/dev/null 2>&1; }
+mark 0x10
+say "startup ramdisk, kernel $(uname -r)"
+# the clock starts at 1970 and only the network time server corrects it: start no earlier than the day this was built
+[ "$(date +%s)" -lt @@BUILT@@ ] && date -s @@@BUILT@@ >/dev/null
+modprobe leds_gpio 2>/dev/null
+# splash screen: a spare virtual console is shown, black, so the boot text stays behind it on the first one. The picture is
+# optional and lives in splash/ on the data volume. Only emergencies are printed while it is up, or they would draw over it.
+splash=; shown=; ! grep -q thea.nosplash /proc/cmdline && splash=1
+loud=$(cut -f1 /proc/sys/kernel/printk)
+[ -n "$splash" ] && { echo 1 > /proc/sys/kernel/printk; chvt 2; printf '\033[?25l' > /dev/tty2; }
+for m in display_connector sun8i_tcon_top sun8i_mixer sun4i_tcon sun8i_drm_hdmi sun4i_drm; do
+  modprobe $m 2>/dev/null || say "module $m failed"
+done
+show_splash() {   # the picture is 1920x1080: on a screen set to anything else it would come out scrambled
+  [ -n "$splash" ] && [ -f $1 ] || return 1
+  n=0; while [ ! -c /dev/fb0 ] && [ $n -lt 30 ]; do sleep 0.1; n=$((n+1)); done
+  [ "$(cat /sys/class/graphics/fb0/virtual_size 2>/dev/null)" = 1920,1080 ] && cat $1 > /dev/fb0 && shown=1
+}
+# USB stays loaded after the switch: the root system has no device manager that would load these
+for m in fixed phy_sun4i_usb phy_sun50i_usb3 sunxi musb_hdrc xhci_plat_hcd dwc3 ehci_platform ohci_platform usb_storage uas sd_mod usbhid hid_generic; do
+  modprobe $m 2>/dev/null
+done
+mark 0x90
+
+# BEGIN pick_root
+pick_root() {
+  r=$1/roots; name=$(cat $r/selected 2>/dev/null)
+  case "$name" in ''|.*|*/*) return 0;; esac
+  if [ "$(cat $r/proven 2>/dev/null)" = "$name" ]; then proven=1; else proven=; fi
+  if [ -f $r/trying ] && [ -z "$proven" ]; then mv $r/selected $r/failed; rm -f $r/trying; sync; return 0; fi
+  [ -x $r/$name/usr/bin/busybox ] && [ -x $r/$name/usr/bin/bash ] && [ -f $r/$name/etc/inittab ] || return 0
+  if [ -n "$proven" ]; then echo "$r/$name"; return 0; fi      # it has come up before: no trial, a missing network drops nothing
+  echo "$name" > $r/trying && sync && echo "$r/$name"      # if the mark cannot be written, there is no try
+}
+# END pick_root
+
+# The root: a directory on the UBIFS volume in NAND blocks 512..4095, named in roots/selected.
+mkdir -p /newroot /rw /mnt
+nandopt=; ! grep -q thea.noupper /proc/cmdline && nandopt="mtd=1 write=1"
+upper_nand() {
+  [ -n "$nandopt" ] || return 1
+  # only an area that has been formatted for us is attached: stock data there must never reach UBI, which might erase it
+  m=$(sed -n 's/^mtd\([0-9]*\):.*"thea_data"/\1/p' /proc/mtd); [ -n "$m" ] || return 1
+  magic=; for b in 0 1 2 3 4 5 6 7; do
+    [ "$(dd if=/dev/mtd$m bs=2048 skip=$((b * 64)) count=1 2>/dev/null | head -c 4)" = "UBI#" ] && magic=1
+  done
+  [ -n "$magic" ] || { say "the NAND data area is not formatted"; return 1; }
+  # nothing here can load a module on the kernel's behalf, and these two are not symbol dependencies of ubifs or vfat
+  modprobe lzo; modprobe lzo-rle 2>/dev/null
+  modprobe ubi mtd=thea_data,0,40 && modprobe ubifs || return 1     # 40 spare blocks per 1024 for blocks that fail
+  [ -d /sys/class/ubi/ubi0_0 ] || return 1
+  mount -t ubifs -o noatime,bulk_read ubi0:data /rw                 # bulk_read: UBIFS reads nothing ahead otherwise
+}
+found=
+# NAND at 37.5 MHz: at 75 MHz reads fail when the board is hot.
+if modprobe thea_nand_blk $nandopt dma=1 clk_hz=37500000 layout=fresh fresh_start=242 fresh_kind=0x52 fresh_payload=2048 fresh_name=root && upper_nand; then
+  show_splash /rw/splash/still.raw
+  newfiles=$(pick_root /rw)
+  if [ -n "$newfiles" ] && mount --bind "$newfiles" /newroot; then
+    mkdir -p /newroot/mnt/data && mount --bind /rw /newroot/mnt/data     # where the new system clears the trial mark
+    found=${newfiles#/rw/}
+  fi
+fi
+
+if [ -z "$found" ]; then
+  [ -n "$splash" ] && { chvt 1; echo $loud > /proc/sys/kernel/printk; }
+  say "NO ROOT FOUND: a shell is on the screen and on the serial port"
+  ( while :; do setsid sh -c 'exec </dev/ttyS0 >/dev/ttyS0 2>&1; exec sh'; sleep 1; done ) &
+  while :; do setsid sh -c 'exec </dev/tty1 >/dev/tty1 2>&1; exec sh'; sleep 1; done
+fi
+
+# a FAT or exFAT USB stick, if there is one, is mounted at /mnt/usb
+mkdir -p /newroot/mnt/usb /mnt/t; n=0
+for m in vfat nls_cp437 nls_ascii nls_utf8; do modprobe $m 2>/dev/null; done
+insmod /newroot/lib/modules/$(uname -r)/kernel/fs/exfat/exfat.ko 2>/dev/null || insmod /newroot/lib/modules/$(uname -r)/extra/exfat.ko 2>/dev/null
+while [ $n -lt 8 ]; do
+  for d in /dev/sd[a-z] /dev/sd[a-z][0-9]; do
+    [ -b $d ] || continue
+    { mount -t vfat -o rw,iocharset=ascii $d /mnt/t 2>/dev/null || mount -t exfat -o rw $d /mnt/t 2>/dev/null; } &&
+      { mount --move /mnt/t /newroot/mnt/usb; break 2; }
+  done
+  [ -b /dev/sda ] && [ $n -ge 1 ] && break       # a disk, and none of it is FAT or exFAT
+  up=$(cut -d. -f1 /proc/uptime)                 # no storage device 4 s after power-on: there is nothing to wait for
+  [ $up -ge 4 ] && ! grep -qs "^08" /sys/bus/usb/devices/*/bInterfaceClass && break
+  n=$((n+1)); sleep 1
+done
+
+say "root: $found"
+mark 0xD0
+echo 1 > /sys/class/leds/thea1200:green:hdd/brightness 2>/dev/null
+mount --move /proc /newroot/proc; mount --move /sys /newroot/sys; mount --move /dev /newroot/dev
+[ -n "$splash" ] && chroot /newroot /usr/bin/busybox sh /etc/thea-splash-end.sh "$shown" "$loud" </dev/null >/dev/null 2>&1 &
+sync
+exec switch_root /newroot /sbin/init

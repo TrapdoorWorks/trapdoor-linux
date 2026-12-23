@@ -1,0 +1,14 @@
+#!/bin/sh
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+mount -t tmpfs tmpfs /run
+mount -t tmpfs tmpfs /tmp
+mkdir -p /dev/pts
+mount -t devpts devpts /dev/pts 2>/dev/null
+hostname thea1200
+# display, HDMI, input
+for m in display_connector sun8i_tcon_top sun8i_mixer sun4i_tcon sun8i_drm_hdmi sun4i_drm usbhid hid_generic evdev; do
+  modprobe $m 2>/dev/null
+done
+# sound over HDMI (needs the kernel and device tree with sound; does nothing otherwise)
+for m in sun6i-dma sun4i-i2s snd-soc-hdmi-codec dw-hdmi-i2s-audio snd-soc-simple-card; do modprobe $m 2>/dev/null; done
+echo "thea1200: rc.thea done" > /dev/kmsg

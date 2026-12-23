@@ -1,0 +1,11 @@
+#!/bin/sh
+case "$1" in
+  bound|renew)
+    busybox ifconfig $interface $ip netmask ${subnet:-255.255.255.0} up
+    [ -n "$router" ] && busybox route add default gw ${router%% *} dev $interface 2>/dev/null
+    : > /etc/resolv.conf; for d in $dns; do echo "nameserver $d" >> /etc/resolv.conf; done
+    echo "thea-net: $interface got $ip (gateway $router)" > /dev/kmsg
+    # in the background: the network must not wait for a time server
+    [ "$1" = bound ] && /usr/bin/perl /etc/thea-ntp.pl > /dev/kmsg 2>&1 &
+    ;;
+esac

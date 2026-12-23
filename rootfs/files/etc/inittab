@@ -1,0 +1,14 @@
+::sysinit:/etc/rc.thea
+
+ttyS0::respawn:-/bin/bash
+tty1::respawn:-/bin/bash
+::once:/bin/sh /etc/thea-keep.sh
+::once:/usr/bin/busybox sh /etc/thea-font.sh
+::respawn:/usr/local/sbin/thea-button
+::respawn:/usr/bin/busybox sh /etc/thea-cpu.sh
+::once:/usr/bin/busybox sh /etc/thea-net.sh
+::respawn:/usr/bin/busybox sh /etc/thea-activity.sh
+::ctrlaltdel:/bin/busybox reboot
+::shutdown:/bin/busybox umount -a -r
+::shutdown:/usr/local/sbin/thea-shutdown-note
+::shutdown:/bin/busybox reboot -f

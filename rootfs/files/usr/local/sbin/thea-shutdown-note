@@ -1,0 +1,4 @@
+#!/bin/sh
+# "shut down" restarts, because the board cannot switch itself off; after any start the boot loader waits for the power button.
+# This leaves a note (unless "reboot" left its own), so that the loader keeps the green light on until it is ready.
+[ "$(/usr/bin/busybox devmem 0x0700011C 32)" = 0x54484541 ] || /usr/bin/busybox devmem 0x0700011C 32 0x54484F46

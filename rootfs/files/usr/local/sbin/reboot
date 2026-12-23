@@ -1,0 +1,4 @@
+#!/bin/sh
+# leaves a note that the boot loader reads, so that it boots again without waiting for the power button
+/usr/bin/busybox devmem 0x0700011C 32 0x54484541
+exec /usr/bin/busybox reboot "$@"

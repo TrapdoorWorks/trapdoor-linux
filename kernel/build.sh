@@ -25,5 +25,6 @@ make -C "$B" $J M="$W/nand/kmod" modules
 "$B/scripts/dtc/dtc" -q -I dtb -O dts -o "$W/opi3.dts" "$B/arch/arm64/boot/dts/allwinner/sun50i-h6-orangepi-3.dtb"
 python3 "$HERE/../boot/make_dts.py" "$W/opi3.dts" "$W/thea1200.dts"
 "$B/scripts/dtc/dtc" -q -I dts -O dtb -o "$O/thea1200.dtb" "$W/thea1200.dts"
+rm -rf "$O/modroot"; make -C "$S" O="$B" $J INSTALL_MOD_PATH="$O/modroot" modules_install >/dev/null
 cp "$B/arch/arm64/boot/Image" "$W/nand/kmod/thea_nand_blk.ko" "$O/"
 ls -l "$O"

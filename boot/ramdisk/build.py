@@ -1,0 +1,70 @@
+#!/usr/bin/env python3
+"""Pack the startup ramdisk.   usage: build.py <modules root> <static arm64 busybox> <thea_nand_blk.ko> <out initramfs.cpio.xz>
+
+<modules root> is what "make modules_install" wrote (kernel/build.sh leaves it in out/modroot). Only the modules in WANT and
+what they depend on go in. Needs depmod.
+"""
+import lzma, os, shutil, stat, subprocess, sys, tempfile, time
+
+WANT = """leds-gpio display-connector sun8i_tcon_top sun8i-mixer sun4i-tcon sun8i-drm-hdmi sun4i-drm
+phy-sun4i-usb phy-sun50i-usb3 sunxi musb_hdrc xhci-plat-hcd dwc3 ehci-platform ohci-platform usb-storage uas sd_mod usbhid hid-generic
+thea_nand_blk ubi ubifs lzo lzo-rle vfat nls_cp437 nls_ascii nls_utf8""".split()
+
+def name(p): return os.path.basename(p)[:-3].replace('-', '_')
+
+def main(modroot, busybox, nandko, out):
+    rel, = os.listdir(os.path.join(modroot, 'lib/modules'))
+    src = os.path.join(modroot, 'lib/modules', rel)
+    with tempfile.TemporaryDirectory() as t:
+        full = os.path.join(t, 'full'); dst = os.path.join(full, 'lib/modules', rel)
+        shutil.copytree(src, dst, symlinks=True, ignore=shutil.ignore_patterns('build', 'source'))
+        os.makedirs(dst + '/extra', exist_ok=True); shutil.copy(nandko, dst + '/extra/thea_nand_blk.ko')
+        subprocess.check_call(['depmod', '-b', full, rel])
+        deps = {}
+        for line in open(dst + '/modules.dep'):
+            k, v = line.split(':'); deps[name(k)] = (k, [name(d) for d in v.split()])
+        need = []
+        def add(m):
+            if m in deps and m not in need:
+                need.append(m)
+                for d in deps[m][1]: add(d)
+        for m in WANT:
+            add(m.replace('-', '_'))       # not in modules.dep: built into the kernel, or not built
+        if 'thea_nand_blk' not in need: sys.exit('thea_nand_blk is missing')
+        root = os.path.join(t, 'rd')
+        for d in 'bin dev etc mnt newroot proc rw sbin sys tmp lib/modules'.split(): os.makedirs(os.path.join(root, d), exist_ok=True)
+        md = os.path.join(root, 'lib/modules', rel)
+        for m in need:
+            os.makedirs(os.path.dirname(os.path.join(md, deps[m][0])), exist_ok=True)
+            shutil.copy(os.path.join(dst, deps[m][0]), os.path.join(md, deps[m][0]))
+        for f in ('modules.order', 'modules.builtin', 'modules.builtin.modinfo'):
+            if os.path.exists(os.path.join(dst, f)): shutil.copy(os.path.join(dst, f), md)
+        subprocess.check_call(['depmod', '-b', root, rel])
+        shutil.copy(busybox, root + '/bin/busybox'); os.chmod(root + '/bin/busybox', 0o755)
+        init = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'init'), 'rb').read()
+        open(root + '/init', 'wb').write(init.replace(b'@@BUILT@@', b'%d' % time.time())); os.chmod(root + '/init', 0o755)
+        raw = cpio(root)
+    open(out, 'wb').write(lzma.compress(raw, format=lzma.FORMAT_XZ, check=lzma.CHECK_CRC32,
+                          filters=[{'id': lzma.FILTER_LZMA2, 'preset': 9 | lzma.PRESET_EXTREME, 'dict_size': 8 << 20}]))
+    print('%s: %d modules, %d bytes (%d unpacked)' % (out, len(need), os.path.getsize(out), len(raw)))
+
+def cpio(root):
+    out = bytearray(); ino = [0]
+    def ent(n, mode, data=b'', rdev=(0, 0)):
+        ino[0] += 1; nb = n.encode() + b'\0'
+        out.extend(b'070701' + b''.join(b'%08X' % v for v in (ino[0], mode, 0, 0, 1, 0, len(data), 0, 0, rdev[0], rdev[1], len(nb), 0)))
+        out.extend(nb); out.extend(b'\0' * (-(110 + len(nb)) % 4)); out.extend(data); out.extend(b'\0' * (-len(data) % 4))
+    for d, dirs, files in os.walk(root):
+        dirs.sort()
+        for n in dirs: ent(os.path.relpath(os.path.join(d, n), root), stat.S_IFDIR | 0o755)
+        for n in sorted(files):
+            p = os.path.join(d, n)
+            ent(os.path.relpath(p, root), stat.S_IFREG | (0o755 if os.access(p, os.X_OK) else 0o644), open(p, 'rb').read())
+    # the two device nodes needed before devtmpfs is mounted (no root rights needed to write them into the archive)
+    ent('dev/console', stat.S_IFCHR | 0o600, rdev=(5, 1)); ent('dev/null', stat.S_IFCHR | 0o666, rdev=(1, 3))
+    ent('TRAILER!!!', 0)
+    return bytes(out)
+
+if __name__ == '__main__':
+    if len(sys.argv) != 5: sys.exit(__doc__)
+    main(*sys.argv[1:])
