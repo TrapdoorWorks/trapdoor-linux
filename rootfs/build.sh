@@ -3,7 +3,7 @@
 # and the kernel modules. The second stage runs on the ARM processor: unpack the tar file there and run /finish.sh in a chroot.
 #
 # usage: rootfs/build.sh <work directory, on a Linux file system> <kernel output (kernel/build.sh's out)> <out.tar.gz>
-# Needs: curl gpgv xz dpkg unshare make python3, aarch64-linux-gnu-gcc, and Debian's archive keyring (KEYRING=path, default below).
+# Needs: curl wget gpgv xz dpkg unshare make python3, aarch64-linux-gnu-gcc, and Debian's archive keyring (KEYRING=path, default below).
 # Downloads from MIRROR (signatures checked) and Amiberry from its releases on GitHub (checksum checked).
 # ONLY_OURS=1 adds our part to a tree that is already there (no download), for working on the scripts.
 set -euo pipefail

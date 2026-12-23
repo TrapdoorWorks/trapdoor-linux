@@ -55,7 +55,7 @@ jobs:
       - name: Install build tools
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends ca-certificates git curl gcc libc6-dev make patch flex bison bc \
+          apt-get install -y --no-install-recommends ca-certificates git curl wget gcc libc6-dev make patch flex bison bc \
             python3 libssl-dev libelf-dev kmod xz-utils gpgv debian-archive-keyring
       - uses: actions/checkout@v7
 
