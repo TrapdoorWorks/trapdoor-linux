@@ -9,8 +9,9 @@ the files the CI build packs as `system`. Nothing else has to be installed.
 1. On the stick, make a folder called `trapdoor` and copy everything from `system` into it. For network login, add your
    SSH public key there as `authorized_keys`.
 2. On the PC, put `sunxi-fel` (`sunxi-fel.exe` on Windows) into the `system` folder. **It is not packed with the build yet.**
-   Windows also needs a USB driver for FEL mode, once per PC: with the machine in FEL mode, run Zadig
-   (https://zadig.akeo.ie), pick the device with USB ID 1F3A EFE8 and install WinUSB for it. Linux and macOS need none.
+   Windows also needs a USB driver for FEL mode, once per PC: with the machine in FEL mode, run `zadig-2.9.exe`
+   (in the `system` folder; from https://zadig.akeo.ie, licence in `THIRD-PARTY.txt`), pick the device with USB ID
+   1F3A EFE8 and install WinUSB for it. Linux and macOS need none.
 3. Put the stick in the machine and connect a screen. Run `start.cmd` (Windows) or `sh start.sh` (Linux, macOS) from the
    `system` folder, with the machine in FEL mode.
 4. Choose from the menu on the screen with the mouse, the gamepad or a keyboard. Nothing is erased until a button has
@@ -66,6 +67,7 @@ you can run the installer again.
 |---|---|
 | `start.cmd`, `start.sh` | start the installer over FEL from a PC |
 | `uenv.sh` | writes the settings U-Boot needs for that, in each build |
+| `THIRD-PARTY.txt` | licence notes for what the build packs from others (Zadig) |
 | `init` | the installer ramdisk's script |
 | `thea-install.c` | erases and writes the NAND |
 | `thea-menu.c` | the menu on the screen |

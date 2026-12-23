@@ -238,7 +238,7 @@ jobs:
       - name: Install tools
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends ca-certificates git python3 mtd-utils
+          apt-get install -y --no-install-recommends ca-certificates git python3 mtd-utils curl
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
@@ -280,7 +280,10 @@ jobs:
           mkfs.ubifs -r work/image -m 2048 -e 126976 -c 3580 -x lzo -o work/root.ubifs
           printf '[data]\nmode=ubi\nimage=work/root.ubifs\nvol_id=0\nvol_type=dynamic\nvol_name=data\nvol_flags=autoresize\n' > work/ubinize.ini
           ubinize -o out/trapdoor-root.ubi -m 2048 -p 128KiB -s 2048 work/ubinize.ini
-          cp installer/start.cmd installer/start.sh out/
+          cp installer/start.cmd installer/start.sh installer/THIRD-PARTY.txt out/
+          # Zadig installs the Windows USB driver for FEL mode. Its official release, checked byte for byte
+          curl -fsSL -o out/zadig-2.9.exe https://github.com/pbatard/libwdi/releases/download/v1.5.1/zadig-2.9.exe
+          echo "4ecaa95df3da3621486a043aef8b3050b8bafe7c901402871e816229ef82039b  out/zadig-2.9.exe" | sha256sum -c
           sh installer/uenv.sh out
           (cd out && sha256sum * > SHA256SUMS && cat SHA256SUMS)
           {

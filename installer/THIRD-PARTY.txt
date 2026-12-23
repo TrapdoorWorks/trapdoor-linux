@@ -1,0 +1,8 @@
+Files in this folder that other people made
+
+zadig-2.9.exe
+  Zadig, by Pete Batard and contributors. Installs the USB driver Windows needs for FEL mode.
+  Unchanged copy of the official release: https://github.com/pbatard/libwdi/releases/tag/v1.5.1
+  Licence: GNU General Public License v3 or later (https://www.gnu.org/licenses/gpl-3.0.html).
+  Source code: https://github.com/pbatard/libwdi/archive/refs/tags/v1.5.1.zip
+  It is built on libwdi, Copyright (c) 2010-2024 Pete Batard et al., GNU Lesser General Public License v3 or later.
