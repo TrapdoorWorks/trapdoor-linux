@@ -13,7 +13,7 @@ import struct, sys, zlib
 
 CHUNK = 1024                    # bytes of the image in one NAND page
 BLOCK = 64 * CHUNK              # and in one block
-BLOCKS = 242 - 64               # the startup area is blocks 64..241; each machine loses its bad blocks from these
+BLOCKS = 480 - 64               # the startup area is blocks 64..479; each machine loses its bad blocks from these
 # the kernel has its command line compiled in; this one is for the boot loader, which expects the item
 BOOTARGS = ('console=ttyS0,115200 console=tty1 earlycon=uart8250,mmio32,0x05000000 loglevel=7 printk.devkmsg=on '
             'printk.time=1 iomem=relaxed rdinit=/init')

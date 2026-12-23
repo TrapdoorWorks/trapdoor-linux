@@ -17,7 +17,7 @@
  */
 #define THEA_WRITE_FLOOR 512u
 #define THEA_BOOT_FIRST  64u
-#define THEA_BOOT_END    242u            /* the root image starts here */
+#define THEA_BOOT_END    480u            /* our U-Boot starts here */
 #define THEA_PKG_FIRST   8u              /* our copy of the boot package (boot loader); the copies from 18 on stay stock */
 #define THEA_PKG_END     18u
 #define THEA_UBOOT_FIRST 480u            /* our U-Boot for our own boot0: 480 and its spare copy at 496 */

@@ -16,6 +16,7 @@
  *
  * Module parameters (all read-only after load): layout=fresh (this file is idle otherwise), fresh_start=240, fresh_kind=0x52 ('R'),
  * fresh_payload=2048, fresh_nblocks=0, fresh_end=4096, fresh_name=root.
+ * layout=none gives no read-only disk at all, only the MTD device.
  */
 #include <linux/module.h>
 #include <linux/blkdev.h>
@@ -69,6 +70,11 @@ static struct thea_fresh *tf;
 bool thea_fresh_wanted(void)
 {
 	return layout && !strcmp(layout, "fresh");
+}
+
+bool thea_fresh_none(void)
+{
+	return layout && !strcmp(layout, "none");
 }
 
 static bool tag_ok(const uint8_t *pl, unsigned seq)

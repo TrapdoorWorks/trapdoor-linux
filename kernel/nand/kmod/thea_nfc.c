@@ -80,7 +80,7 @@ module_param(chain, bool, 0600);
 MODULE_PARM_DESC(chain, "allow writing our own boot chain, block 0 and blocks 480..511, through debugfs update176 (set by thea-chain while it runs)");
 static bool update;
 module_param(update, bool, 0600);
-MODULE_PARM_DESC(update, "allow writing the boot area, blocks 64..241, through debugfs update176 (set by thea-update while it runs)");
+MODULE_PARM_DESC(update, "allow writing the boot area, blocks 64..479, through debugfs update176 (set by thea-update while it runs)");
 static ulong write_clk_hz = 9375000;
 module_param(write_clk_hz, ulong, 0444);
 MODULE_PARM_DESC(write_clk_hz, "NAND module clock during program and erase");
@@ -491,7 +491,7 @@ static int thea_nfc_probe(struct platform_device *pdev)
 #endif
 
 	platform_set_drvdata(pdev, n);
-	ret = thea_fresh_wanted() ? thea_fresh_attach(thea_nfc_read176, n) : thea_blk_attach(thea_nfc_read, n);
+	ret = thea_fresh_none() ? 0 : thea_fresh_wanted() ? thea_fresh_attach(thea_nfc_read176, n) : thea_blk_attach(thea_nfc_read, n);
 	if (ret) goto off_dbg;
 #if IS_ENABLED(CONFIG_MTD)
 	if (mtd) {
