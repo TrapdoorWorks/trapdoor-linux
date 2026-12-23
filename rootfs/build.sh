@@ -58,7 +58,7 @@ ours() {
   # files/ (modes are set here: a checkout made on Windows has no executable bits)
   cp -r "$here/files/." "$R/"
   chmod 644 "$R"/etc/fstab "$R"/etc/hostname "$R"/etc/inittab "$R"/root/.config/amiberry/amiberry.conf
-  chmod 755 "$R"/etc/rc.thea "$R"/etc/thea-udhcpc.script "$R"/usr/local/sbin/*
+  chmod 755 "$R"/etc/rc.thea "$R"/etc/thea-udhcpc.script "$R"/usr/local/sbin/* "$R"/usr/local/bin/amiga
   "$CC" -O2 -Wall -static -pthread -o "$R/usr/local/sbin/thea-cpuclk" "$here/../tools/thea-cpuclk.c"
   "$CC" -O2 -Wall -static -o "$R/usr/local/sbin/thea-button" "$here/../tools/thea-button.c"
   "$CC" -O2 -Wall -static -o "$R/usr/local/bin/bigfont" "$here/../tools/bigfont.c"

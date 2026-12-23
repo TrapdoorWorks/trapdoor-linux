@@ -1,0 +1,10 @@
+#!/bin/sh
+# Run Amiberry, then give the screen console its keyboard back. Amiberry switches it off while it has the screen,
+# and a killed or crashed Amiberry leaves it off.   usage: amiga [Amiberry options]
+trap : INT TERM      # outlive Ctrl+C, so the lines after Amiberry still run
+amiberry "$@"
+status=$?
+# KDSKBMODE, Unicode, on the console in front (root), else on our own terminal
+perl -e 'open(T, "+<", "/dev/tty0") or open(T, "<&STDIN"); ioctl(T, 0x4B45, 3)' 2>/dev/null
+[ -t 0 ] && stty sane
+exit $status
