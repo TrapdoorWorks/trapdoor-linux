@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Pack the startup ramdisk.   usage: build.py <modules root> <static arm64 busybox> <thea_nand_blk.ko> <out initramfs.cpio.xz>
 
+With "--installer <init> <thea-install>" added, pack the installer's ramdisk in place of it.
+
 <modules root> is what "make modules_install" wrote (kernel/build.sh leaves it in out/modroot). Only the modules in WANT and
 what they depend on go in. Needs depmod.
 """
@@ -12,7 +14,7 @@ thea_nand_blk ubi ubifs lzo lzo-rle vfat nls_cp437 nls_ascii nls_utf8""".split()
 
 def name(p): return os.path.basename(p)[:-3].replace('-', '_')
 
-def main(modroot, busybox, nandko, out):
+def main(modroot, busybox, nandko, out, init_file=None, tool=None):
     rel, = os.listdir(os.path.join(modroot, 'lib/modules'))
     src = os.path.join(modroot, 'lib/modules', rel)
     with tempfile.TemporaryDirectory() as t:
@@ -28,7 +30,7 @@ def main(modroot, busybox, nandko, out):
             if m in deps and m not in need:
                 need.append(m)
                 for d in deps[m][1]: add(d)
-        for m in WANT:
+        for m in WANT + (['exfat'] if tool else []):
             add(m.replace('-', '_'))       # not in modules.dep: built into the kernel, or not built
         if 'thea_nand_blk' not in need: sys.exit('thea_nand_blk is missing')
         root = os.path.join(t, 'rd')
@@ -41,7 +43,8 @@ def main(modroot, busybox, nandko, out):
             if os.path.exists(os.path.join(dst, f)): shutil.copy(os.path.join(dst, f), md)
         subprocess.check_call(['depmod', '-b', root, rel])
         shutil.copy(busybox, root + '/bin/busybox'); os.chmod(root + '/bin/busybox', 0o755)
-        init = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'init'), 'rb').read()
+        if tool: shutil.copy(tool, root + '/bin/thea-install'); os.chmod(root + '/bin/thea-install', 0o755)
+        init = open(init_file or os.path.join(os.path.dirname(os.path.abspath(__file__)), 'init'), 'rb').read()
         open(root + '/init', 'wb').write(init.replace(b'@@BUILT@@', b'%d' % time.time())); os.chmod(root + '/init', 0o755)
         raw = cpio(root)
     open(out, 'wb').write(lzma.compress(raw, format=lzma.FORMAT_XZ, check=lzma.CHECK_CRC32,
@@ -66,5 +69,7 @@ def cpio(root):
     return bytes(out)
 
 if __name__ == '__main__':
-    if len(sys.argv) != 5: sys.exit(__doc__)
-    main(*sys.argv[1:])
+    a = sys.argv[1:]
+    if len(a) == 7 and a[4] == '--installer': main(*a[:4], *a[5:])
+    elif len(a) == 4: main(*a)
+    else: sys.exit(__doc__)

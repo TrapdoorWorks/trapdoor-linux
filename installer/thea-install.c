@@ -1,0 +1,261 @@
+// SPDX-License-Identifier: Dual MIT/GPL
+/*
+ * thea-install: the NAND writing the installer needs. It runs in the installer ramdisk (installer/init).
+ *
+ *   thea-install [options] check <boot.stream>     the stream is whole and fits this machine; writes nothing
+ *   thea-install [options] wipe                    erase every block that is not listed as bad
+ *   thea-install [options] raw <block> <image>     write a page image (boot0, U-Boot) at a block, and verify it
+ *   thea-install [options] stream <boot.stream>    write the startup image from block 64, around bad blocks
+ *   thea-install mkvol <ubi device> <name> <bytes>
+ *
+ * --bad <file>    this machine's bad blocks: numbers, "#" starts a comment. They are never erased or written; blocks that
+ *                 fail here are added to the file. Required by check, wipe, raw and stream.
+ * --chip <file>   use a file of raw pages in place of the chip (for tests on a PC)
+ *
+ * Needs thea_nand_blk with install=1 (debugfs raw176 and update176).
+ * Build: gcc -O2 -Wall -static -Ikernel/nand/ftl -o thea-install installer/thea-install.c kernel/nand/ftl/thea_nand.c
+ */
+#define _GNU_SOURCE
+#include <fcntl.h>
+#include <mtd/ubi-user.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/ioctl.h>
+#include <unistd.h>
+#include "thea_nand.h"
+
+#define BLOCKS     4096u
+#define FIRST      64u                           /* the startup area */
+#define END        480u                          /* U-Boot starts here */
+#define PPB        64u
+#define CHUNK      1024u
+#define PER_BLOCK  (PPB * CHUNK)
+#define BLOCK_RAW  (PPB * THEA_RAW176)
+#define TRIES      2
+#define READS      24                            /* reads of one page before a difference counts */
+#define STRAY      8                             /* zero bits an erased page may show */
+
+static uint8_t bad[BLOCKS];
+static const char *bad_file, *chip;
+static int rfd = -1, wfd = -1;
+
+static void die(const char *what) { fprintf(stderr, "FAIL: %s\n", what); exit(1); }
+
+static uint32_t crc32_of(const uint8_t *p, size_t n)
+{
+	uint32_t c = 0xffffffffu;
+	while (n--) { c ^= *p++; for (int k = 0; k < 8; k++) c = c >> 1 ^ (0xEDB88320u & -(c & 1)); }
+	return ~c;
+}
+static uint32_t le32(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
+
+static void load_bad(void)
+{
+	char line[256];
+	FILE *f = bad_file ? fopen(bad_file, "r") : NULL;
+	if (!f) die("no list of bad blocks (--bad)");
+	while (fgets(line, sizeof line, f)) {
+		line[strcspn(line, "#")] = 0;
+		for (char *s = strtok(line, " \t\r\n,"); s; s = strtok(NULL, " \t\r\n,")) {
+			char *e;
+			unsigned long b = strtoul(s, &e, 10);
+			if (*e || b >= BLOCKS) die("the list of bad blocks has something that is not a block number");
+			bad[b] = 1;
+		}
+	}
+	fclose(f);
+}
+
+static void remember_bad(unsigned b)
+{
+	FILE *f = fopen(bad_file, "a");
+	bad[b] = 1;
+	printf("block %u failed: added to the bad blocks\n", b);
+	if (f) { fprintf(f, "\n%u  # failed during an install\n", b); fclose(f); }
+}
+
+static void open_chip(void)
+{
+	rfd = open(chip ? chip : "/sys/kernel/debug/thea_nand/raw176", O_RDONLY);
+	wfd = open(chip ? chip : "/sys/kernel/debug/thea_nand/update176", O_WRONLY);
+	if (rfd < 0 || wfd < 0) die("cannot open the NAND (debugfs mounted? driver loaded?)");
+}
+
+static int read_page(unsigned b, unsigned p, uint8_t *out)
+{
+	return pread(rfd, out, THEA_RAW176, (off_t)(b * PPB + p) * THEA_RAW176) == THEA_RAW176 ? 0 : -1;
+}
+
+/* one write of a whole block erases it and programs it; all 0xFF only erases */
+static int write_block(unsigned b, const uint8_t *raw)
+{
+	return pwrite(wfd, raw, BLOCK_RAW, (off_t)b * BLOCK_RAW) == BLOCK_RAW ? 0 : -1;
+}
+
+static int matches(unsigned b, const uint8_t *want)
+{
+	static uint8_t got[THEA_RAW176];
+	for (unsigned p = 0; p < PPB; p++) {
+		int r = 0;
+		for (; r < READS; r++)
+			if (!read_page(b, p, got) && !memcmp(got, want + p * THEA_RAW176, THEA_RAW176)) break;
+		if (r == READS) return 0;
+	}
+	return 1;
+}
+
+static int erased(unsigned b)
+{
+	static uint8_t got[THEA_RAW176];
+	for (unsigned p = 0; p < PPB; p++) {
+		unsigned zeros = 0;
+		if (read_page(b, p, got)) return 0;
+		for (unsigned i = 0; i < THEA_RAW176; i++) zeros += __builtin_popcount(got[i] ^ 0xff);
+		if (zeros > STRAY) return 0;
+	}
+	return 1;
+}
+
+static int erase(unsigned b)
+{
+	static uint8_t ff[BLOCK_RAW];
+	memset(ff, 0xff, sizeof ff);
+	for (int t = 0; t < TRIES; t++)
+		if (!write_block(b, ff) && erased(b)) return 0;
+	return -1;
+}
+
+static int put(unsigned b, const uint8_t *raw)
+{
+	for (int t = 0; t < TRIES; t++)
+		if (!write_block(b, raw) && matches(b, raw)) return 0;
+	return -1;
+}
+
+/* the whole stream, read and checked */
+static uint8_t stream[(END - FIRST) * PER_BLOCK + 1];
+static size_t load_stream(const char *file)
+{
+	FILE *f = fopen(file, "rb");
+	if (!f) die("cannot open the startup image");
+	size_t total = fread(stream, 1, sizeof stream, f);
+	fclose(f);
+	if (total > (END - FIRST) * PER_BLOCK) die("the startup image is larger than the startup area");
+	if (total <= CHUNK || memcmp(stream, "THEABOOT", 8) || le32(stream + 8) != 1 || le32(stream + 16) != total)
+		die("not a startup image, or cut short");
+	if (crc32_of(stream + CHUNK, total - CHUNK) != le32(stream + 20)) die("the startup image's checksum is wrong");
+
+	unsigned need = (total + PER_BLOCK - 1) / PER_BLOCK, usable = 0;
+	for (unsigned b = FIRST; b < END; b++) usable += !bad[b];
+	printf("startup image: %u blocks; %u good blocks in %u..%u\n", need, usable, FIRST, END - 1);
+	if (usable < need) die("not enough good blocks for the startup image");
+	return total;
+}
+
+static void build_block(size_t total, unsigned seq, uint8_t *raw)
+{
+	const uint8_t tag[8] = { 0xff, 0x54, seq >> 8, seq & 255, 0x41, 0, 0, 0 };
+	uint8_t data[THEA_DATA_SIZE];
+	for (unsigned p = 0; p < PPB; p++) {
+		size_t off = (size_t)seq * PER_BLOCK + p * CHUNK;
+		memset(data, 0xff, sizeof data);
+		if (off < total) memcpy(data, stream + off, total - off < CHUNK ? total - off : CHUNK);
+		thea_page_encode176(data, tag, p, raw + p * THEA_RAW176);
+	}
+}
+
+/* a block that is passed over must not look like part of the image to the boot loader */
+static void hide(unsigned b)
+{
+	static uint8_t page[THEA_RAW176], plain[THEA_RAW176];
+	if (read_page(b, 0, page) || thea_page_decode176(page, 0, plain) < 0) return;
+	if (plain[THEA_DATA_SIZE] != 0xff || plain[THEA_DATA_SIZE + 1] != 0x54) return;
+	if (erase(b)) die("a bad block holds an old startup image and cannot be erased");
+}
+
+static void write_stream(size_t total)
+{
+	static uint8_t raw[BLOCK_RAW];
+	unsigned need = (total + PER_BLOCK - 1) / PER_BLOCK, seq = 0, b;
+	for (b = FIRST; b < END && seq < need; b++) {
+		if (bad[b]) { hide(b); continue; }
+		build_block(total, seq, raw);
+		if (!put(b, raw)) { seq++; continue; }
+		remember_bad(b);
+		erase(b);
+		hide(b);
+	}
+	if (seq < need) die("ran out of good blocks");
+	printf("startup image written and verified: %u blocks, the last is %u\n", seq, b - 1);
+}
+
+static void write_raw(unsigned first, const char *file)
+{
+	FILE *f = fopen(file, "rb");
+	if (!f) die("cannot open the image");
+	static uint8_t img[16 * BLOCK_RAW + 1];
+	memset(img, 0xff, sizeof img);
+	size_t len = fread(img, 1, sizeof img, f);
+	fclose(f);
+	if (!len || len > 16 * BLOCK_RAW || len % THEA_RAW176) die("not a page image");
+	unsigned n = (len + BLOCK_RAW - 1) / BLOCK_RAW;
+	if (first + n > BLOCKS) die("the image does not fit there");
+	/* a page image sits at fixed blocks: with a bad one among them this place cannot be used */
+	for (unsigned i = 0; i < n; i++)
+		if (bad[first + i]) die("a block there is bad");
+	for (unsigned i = 0; i < n; i++)
+		if (put(first + i, img + i * BLOCK_RAW)) { remember_bad(first + i); die("the image was not written"); }
+	printf("%s written and verified at blocks %u..%u\n", file, first, first + n - 1);
+}
+
+static void wipe(void)
+{
+	unsigned done = 0, skipped = 0, failed = 0;
+	/* block 0 goes first: without a boot0 the machine falls back to FEL, so a stopped install can always be run again */
+	for (unsigned b = 0; b < BLOCKS; b++) {
+		if (bad[b]) { skipped++; continue; }
+		if (erase(b)) { remember_bad(b); failed++; } else done++;
+		if (b % 256 == 255) { printf("erasing: %u of %u blocks\n", b + 1, BLOCKS); fflush(stdout); }
+	}
+	printf("erased %u blocks, left %u bad ones alone, %u failed\n", done, skipped, failed);
+}
+
+static void mkvol(const char *dev, const char *name, const char *bytes)
+{
+	struct ubi_mkvol_req req = { .vol_id = UBI_VOL_NUM_AUTO, .alignment = 1, .vol_type = UBI_DYNAMIC_VOLUME };
+	req.bytes = strtoll(bytes, NULL, 10);
+	if (strlen(name) > UBI_MAX_VOLUME_NAME) die("name too long");
+	req.name_len = strlen(name);
+	strcpy(req.name, name);
+	int fd = open(dev, O_RDONLY);
+	if (fd < 0 || ioctl(fd, UBI_IOCMKVOL, &req)) die("cannot make the volume");
+	close(fd);
+}
+
+int main(int argc, char **argv)
+{
+	int i = 1;
+	for (; i + 1 < argc && !strncmp(argv[i], "--", 2); i += 2) {
+		if (!strcmp(argv[i], "--bad")) bad_file = argv[i + 1];
+		else if (!strcmp(argv[i], "--chip")) chip = argv[i + 1];
+		else die("unknown option");
+	}
+	int n = argc - i;
+	const char *cmd = n > 0 ? argv[i] : "";
+	setvbuf(stdout, NULL, _IOLBF, 0);
+
+	if (!strcmp(cmd, "mkvol") && n == 4) { mkvol(argv[i + 1], argv[i + 2], argv[i + 3]); return 0; }
+	if (!((!strcmp(cmd, "check") && n == 2) || (!strcmp(cmd, "wipe") && n == 1) ||
+	      (!strcmp(cmd, "raw") && n == 3) || (!strcmp(cmd, "stream") && n == 2)))
+		die("usage: thea-install [--bad <file>] [--chip <file>] check|wipe|raw|stream|mkvol ...");
+	load_bad();
+	thea_nand_init();
+	if (!strcmp(cmd, "check")) { load_stream(argv[i + 1]); return 0; }
+	if (!strcmp(cmd, "stream")) { size_t total = load_stream(argv[i + 1]); open_chip(); write_stream(total); return 0; }
+	open_chip();
+	if (!strcmp(cmd, "wipe")) wipe();
+	else write_raw(strtoul(argv[i + 1], NULL, 10), argv[i + 2]);
+	return 0;
+}

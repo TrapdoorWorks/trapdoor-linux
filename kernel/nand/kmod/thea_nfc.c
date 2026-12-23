@@ -91,6 +91,9 @@ module_param(mtd_nblocks, uint, 0444);
 static uint bbt_forget;
 module_param(bbt_forget, uint, 0444);
 MODULE_PARM_DESC(bbt_forget, "drop the bad-block marks of a stored table with this sequence number or lower (false marks)");
+static bool install;
+module_param(install, bool, 0400);
+MODULE_PARM_DESC(install, "allow writing every block that is not known bad, through debugfs update176 (the installer)");
 static const unsigned known_bad[] = { 1536, 1537, 3584, 3585, 3656 };
 static uint retest;
 module_param(retest, uint, 0600);
@@ -399,7 +402,7 @@ static ssize_t dbg_update_write(struct file *f, const char __user *ubuf, size_t 
 	if (*pos < 0 || *pos >= (loff_t)THEA_PAGES * THEA_RAW176 || len != block_raw) return -EINVAL;
 	block = div_u64_rem(*pos, block_raw, &off);
 	if (off) return -EINVAL;
-	if (!(update && block >= THEA_BOOT_FIRST && block < THEA_BOOT_END) &&
+	if (!install && !(update && block >= THEA_BOOT_FIRST && block < THEA_BOOT_END) &&
 	    !(pkg && block >= THEA_PKG_FIRST && block < THEA_PKG_END) && !(chain && THEA_CHAIN(block)) &&
 	    !(retest && block == retest)) return -EPERM;
 	buf = vmemdup_user(ubuf, len);

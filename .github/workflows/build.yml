@@ -202,7 +202,7 @@ jobs:
       - name: Install build tools
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends ca-certificates git python3 kmod busybox-static
+          apt-get install -y --no-install-recommends ca-certificates git python3 kmod busybox-static gcc libc6-dev linux-libc-dev
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
@@ -213,16 +213,24 @@ jobs:
           mkdir -p work/kernel out
           tar -C work/kernel -xzf in/kernel.tar.gz
           python3 boot/ramdisk/build.py work/kernel/modroot /usr/bin/busybox work/kernel/thea_nand_blk.ko out/initramfs.cpio.xz
+      - name: Test the installer's NAND writing
+        run: bash installer/test.sh work/installer-test
+      - name: Build the installer ramdisk
+        run: |
+          gcc -O2 -Wall -Werror -static -Ikernel/nand/ftl -o out/thea-install installer/thea-install.c kernel/nand/ftl/thea_nand.c
+          python3 boot/ramdisk/build.py work/kernel/modroot /usr/bin/busybox work/kernel/thea_nand_blk.ko out/installer.cpio.xz \
+            --installer installer/init out/thea-install
+          rm out/thea-install
       - uses: actions/upload-artifact@v7
         with:
           name: ramdisk
-          path: out/initramfs.cpio.xz
+          path: out/*.cpio.xz
           compression-level: 0
           retention-days: 14
 
   image:
     name: images
-    needs: [kernel, root, ramdisk]
+    needs: [boot, kernel, root, ramdisk]
     runs-on: ubuntu-24.04-arm
     container: debian:trixie
     steps:
@@ -243,6 +251,10 @@ jobs:
         with:
           name: ramdisk
           path: in
+      - uses: actions/download-artifact@v8
+        with:
+          name: boot
+          path: in/boot
 
       - name: Put the root together
         run: |
@@ -255,6 +267,7 @@ jobs:
         run: |
           mkdir -p out
           cp work/kernel/{Image,thea1200.dtb,thea_nand_blk.ko} in/initramfs.cpio.xz out/
+          cp in/installer.cpio.xz in/boot/{boot0-nand.raw,uboot-nand.raw,u-boot-fel.bin} out/
           python3 boot/pack.py out/Image out/initramfs.cpio.xz out/thea1200.dtb out/boot.stream | tee pack.log
           tar -C work/finished --numeric-owner -czf out/trapdoor-root.tar.gz .
           (cd out && sha256sum * > SHA256SUMS && cat SHA256SUMS)

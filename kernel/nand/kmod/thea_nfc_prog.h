@@ -8,12 +8,12 @@
  * Its own limits, independent of the MTD layer above. Two windows, both closed unless switched on:
  *   - data: n->wr_first .. n->wr_first + n->wr_count (module has write=1), never below THEA_WRITE_FLOOR
  *   - boot area: THEA_BOOT_FIRST .. THEA_BOOT_END - 1, only while the "update" parameter is on (thea-update)
- *   - boot0, the boot package and the root image can not be written at all
+ *   - everything, only with the "install" parameter (the installer ramdisk)
  *   - nothing is sent for a known bad block
  *   - writes run at write_clk_hz, the reader's clock is restored afterwards
  *
  * Needs from the includer: struct thea_nfc (lock, mod, dev, wr_first, wr_count), nw(), nfc_send(), nfc_read_status(),
- * nfc_ctl_reset(), clk_hz, write_clk_hz, update, known_bad[].
+ * nfc_ctl_reset(), clk_hz, write_clk_hz, update, install, known_bad[].
  */
 #define THEA_WRITE_FLOOR 512u
 #define THEA_BOOT_FIRST  64u
@@ -36,7 +36,7 @@ static bool nfc_may_write(struct thea_nfc *n, u32 block)
 	if (retest && block == retest && block >= THEA_WRITE_FLOOR)
 		for (unsigned i = 0; i < ARRAY_SIZE(known_bad); i++)
 			if (known_bad[i] == block) return true;
-	if (!(update && block >= THEA_BOOT_FIRST && block < THEA_BOOT_END) &&
+	if (!install && !(update && block >= THEA_BOOT_FIRST && block < THEA_BOOT_END) &&
 	    !(pkg && block >= THEA_PKG_FIRST && block < THEA_PKG_END) && !(chain && THEA_CHAIN(block))) {
 		if (block < THEA_WRITE_FLOOR || block >= THEA_BLOCKS) return false;
 		if (block < n->wr_first || block - n->wr_first >= n->wr_count) return false;

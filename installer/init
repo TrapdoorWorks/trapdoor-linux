@@ -1,0 +1,102 @@
+#!/bin/busybox sh
+# Installer ramdisk, started from a PC over FEL (installer/pc.py). It reads the folder "trapdoor" on a USB stick and reports
+# to the screen, the serial port and trapdoor/install.log. It only checks, unless that folder holds a file called ERASE:
+# then it ERASES THE WHOLE NAND (except the listed bad blocks) and installs what is in the folder.
+/bin/busybox --install -s /bin
+export PATH=/bin
+mount -t proc proc /proc
+mount -t sysfs sys /sys
+mount -t devtmpfs dev /dev
+mount -t debugfs none /sys/kernel/debug
+mount -t tmpfs tmp /tmp
+exec </dev/null >/dev/tty1 2>&1
+echo 4 > /proc/sys/kernel/printk
+
+for m in leds-gpio display-connector sun8i_tcon_top sun8i-mixer sun4i-tcon sun8i-drm-hdmi sun4i-drm fixed phy_sun4i_usb phy_sun50i_usb3 \
+         sunxi musb_hdrc xhci_plat_hcd dwc3 ehci_platform ohci_platform usb_storage uas sd_mod vfat exfat nls_cp437 nls_ascii nls_utf8; do
+  modprobe $m 2>/dev/null
+done
+
+shells() {
+  setsid sh -c 'exec </dev/ttyS0 >/dev/ttyS0 2>&1; while :; do sh; sleep 1; done' &
+  while :; do setsid sh -c 'exec </dev/tty1 >/dev/tty1 2>&1; exec sh'; sleep 1; done
+}
+
+mkdir -p /stick /rw
+S=; n=0
+while [ -z "$S" ] && [ $n -lt 30 ]; do
+  for d in /dev/sd[a-z] /dev/sd[a-z][0-9]; do
+    [ -b $d ] || continue
+    mount -t vfat -o rw,iocharset=ascii $d /stick 2>/dev/null || mount -t exfat $d /stick 2>/dev/null || continue
+    [ -d /stick/trapdoor ] && { S=/stick/trapdoor; break; }
+    umount /stick
+  done
+  [ -n "$S" ] || { sleep 1; n=$((n+1)); }
+done
+[ -n "$S" ] || { echo "no USB stick with a folder called trapdoor: nothing was done" | tee /dev/ttyS0; shells; }
+
+nand() { modprobe thea_nand_blk layout=none dma=1 clk_hz=37500000 "$@"; }
+step() { echo; echo "== $*"; }
+fail() { echo; echo "FAILED: $*"; echo "nothing more will be written. Run the installer again from the PC."; return 1; }
+boot0_any() { ok=; for b in 0 2 4 6; do thea-install --bad $B raw $b $S/boot0-nand.raw && ok=1; done; [ -n "$ok" ]; }
+uboot_any() { ok=; for b in 480 496; do thea-install --bad $B raw $b $S/uboot-nand.raw && ok=1; done; [ -n "$ok" ]; }
+
+install() {
+  B=$S/bad-blocks.txt
+  step "checking the stick"
+  for f in boot0-nand.raw uboot-nand.raw boot.stream trapdoor-root.tar.gz SHA256SUMS bad-blocks.txt; do
+    [ -f $S/$f ] || { fail "$f is missing"; return; }
+  done
+  (cd $S && sha256sum -c SHA256SUMS) || { fail "a file on the stick is damaged"; return; }
+  [ -f $S/authorized_keys ] || echo "note: no authorized_keys, so nobody will be able to log in over the network"
+  nand install=1 || { fail "the NAND driver did not start"; return; }
+  thea-install --bad $B check $S/boot.stream || { fail "the startup image"; return; }
+
+  if [ ! -f $S/ERASE ]; then
+    echo; echo "CHECK ONLY: everything is in order and nothing was written."
+    echo "To install, put an empty file called ERASE in the trapdoor folder and run the installer again."
+    return 0
+  fi
+  # one request, one erase
+  mv $S/ERASE $S/ERASE.used && sync || { fail "cannot write to the stick"; return; }
+
+  step "erasing the NAND"
+  thea-install --bad $B wipe || { fail "erase"; return; }
+  step "writing U-Boot"
+  uboot_any || { fail "U-Boot could not be written"; return; }
+  step "writing the startup image"
+  thea-install --bad $B stream $S/boot.stream || { fail "startup image"; return; }
+
+  step "making the file system"
+  rmmod thea_nand_blk && nand mtd=1 write=1 || { fail "the NAND driver did not restart"; return; }
+  modprobe lzo; modprobe lzo-rle 2>/dev/null
+  modprobe ubi mtd=thea_data,0,40 && modprobe ubifs || { fail "UBI"; return; }
+  u=/sys/class/ubi/ubi0
+  thea-install mkvol /dev/ubi0 data $(($(cat $u/eraseblock_size) * $(cat $u/avail_eraseblocks))) || { fail "volume"; return; }
+  mount -t ubifs -o noatime ubi0:data /rw || { fail "mount"; return; }
+
+  step "unpacking Linux (a few minutes)"
+  R=/rw/roots/trapdoor
+  mkdir -p $R && tar -xzf $S/trapdoor-root.tar.gz -C $R || { fail "unpacking"; return; }
+  if [ -f $S/authorized_keys ]; then
+    mkdir -p $R/root/.ssh && cp $S/authorized_keys $R/root/.ssh/ && chmod 700 $R/root/.ssh && chmod 600 $R/root/.ssh/authorized_keys
+    line=$(grep '^guru:' $R/etc/passwd) && {
+      h=$R/home/guru/.ssh; mkdir -p $h && cp $S/authorized_keys $h/ && chmod 700 $h && chmod 600 $h/authorized_keys
+      chown -R $(echo "$line" | cut -d: -f3):$(echo "$line" | cut -d: -f4) $h; }
+  fi
+  # the only root there is: no trial, nothing to fall back to
+  echo trapdoor > /rw/roots/selected; echo trapdoor > /rw/roots/proven
+  df -h /rw; umount /rw || { fail "unmount"; return; }
+
+  # last, so that a machine whose install stopped earlier still falls back to FEL
+  step "writing boot0"
+  rmmod ubifs; rmmod ubi; rmmod thea_nand_blk && nand install=1 || { fail "the NAND driver did not restart"; return; }
+  boot0_any || { fail "boot0 could not be written"; return; }
+  echo; echo "DONE. Remove the stick, unplug the power, plug it in again and press the power button."
+  echo 1 > /sys/class/leds/thea1200:green:hdd/brightness 2>/dev/null
+}
+
+install 2>&1 | tee -a $S/install.log /dev/ttyS0
+sync
+umount /stick
+shells

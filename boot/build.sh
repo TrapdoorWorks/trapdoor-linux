@@ -60,4 +60,7 @@ p = sys.argv[1]; d = open(p, "rb").read()
 open(p, "wb").write(b"".join(d[i:i + 1168] + b"\xff" * (2176 - 1168) for i in range(0, len(d), 2176)))' "$O/boot0-nand.raw"
 tools/sunxi-spl-image-builder -p 2048 -o 128 -e 0x20000 -s -t h6 -u 2048 -c 32/1024 -a 0x3c00000 "$O/u-boot.itb" "$O/uboot-nand.raw"
 cp spl/sunxi-spl.bin "$O/sunxi-spl.bin"
+# for starting a machine over FEL: the same first stage with U-Boot behind it, 32 KB in
+[ $(stat -c %s spl/sunxi-spl.bin) -le 32768 ] || { echo "the first stage is larger than 32 KB"; exit 1; }
+cp spl/sunxi-spl.bin "$O/u-boot-fel.bin"; truncate -s 32768 "$O/u-boot-fel.bin"; cat "$O/u-boot.itb" >> "$O/u-boot-fel.bin"
 ls -l "$O"
