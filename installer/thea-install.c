@@ -13,7 +13,7 @@
  *   thea-install mkvol <ubi device> <name> <bytes>
  *
  * A chip image is 4096 blocks of raw 2176-byte pages. Blocks that are all zeros in it (bad where it was taken) or all
- * 0xFF are not written; its data can go only to the block it came from, so it is refused if that block is bad here.
+ * 0xFF are not written. Data the image has for a block that is bad here moves to a spare one.
  * --bad <file>    bad blocks: numbers, "#" starts a comment. They are never erased or written; blocks that fail here are
  *                 added to the file. Required by check, wipe, raw and stream; scan takes it as extra blocks.
  * A block that carries a bad mark (thea_mark.h) is never erased, listed or not.
@@ -268,23 +268,101 @@ static void image_block(FILE *f, unsigned b, uint8_t *raw)
 	if (fseeko(f, (off_t)b * BLOCK_RAW, SEEK_SET) || fread(raw, 1, BLOCK_RAW, f) != BLOCK_RAW) die("cannot read the image");
 }
 
-static void fits(FILE *f)
+/* ---------------------------------------------------------------- fitting an image around this machine's bad blocks
+ *
+ * The stock system finds its data by the tags on the pages, not by where a block sits, and works in pairs (even block and
+ * the odd one after it). So data that the image has for a pair with a bad block here moves to a spare pair. Below block 60
+ * things sit at fixed places (boot0, the boot package) and exist in several copies: a copy with a bad block is left out. */
+#define FIXED      60u
+#define NONE       0xffffu
+
+static uint16_t source[BLOCKS];                  /* which block of the image goes to each block of the chip */
+
+/* a block of the image that carries only the mark of a free pair */
+static int free_marker(const uint8_t *raw)
 {
-	static uint8_t raw[BLOCK_RAW];
+	static uint8_t plain[THEA_RAW176];
+	return thea_page_decode176(raw, 0, plain) >= 0 && !memcmp(plain + THEA_DATA_SIZE + 1, "UUUU", 4);
+}
+
+static void copies_left(const uint8_t *has, unsigned first, unsigned size, unsigned step, unsigned count, const char *what)
+{
+	for (unsigned c = 0; c < count; c++) {
+		unsigned i = 0;
+		while (i < size && has[first + c * step + i] && !bad[first + c * step + i]) i++;
+		if (i == size) return;
+	}
+	printf("no whole copy of %s is left on good blocks\n", what);
+	die("this image cannot be restored on this machine");
+}
+
+static void fit(FILE *f)
+{
+	static uint8_t raw[BLOCK_RAW], has[BLOCKS], spare[BLOCKS / 2];
 	static const unsigned pages[] = THEA_MARK_PAGES;
-	unsigned data = 0, wrong = 0;
+	unsigned data = 0, moved = 0, wrong = 0;
 	for (unsigned b = 0; b < BLOCKS; b++) {
 		image_block(f, b, raw);
-		if (kind(raw) != DATA) continue;
-		data++;
-		if (bad[b]) { printf("block %u is bad on this machine and the image has data for it\n", b); wrong++; continue; }
+		int k = kind(raw);
+		has[b] = k == DATA;
+		source[b] = NONE;
+		if (b >= FIXED && !(b & 1)) spare[b / 2] = k == EMPTY ? 2 : k == DATA && free_marker(raw) ? 1 : 0;
+		if (b >= FIXED && (b & 1)) {             /* a pair is spare if both halves hold nothing, or the even one says so */
+			if (spare[b / 2] == 2 && k != EMPTY) spare[b / 2] = 0;
+		}
+		if (k != DATA) continue;
 		/* data that reads as a bad mark could never be erased again */
 		for (unsigned i = 0; i < sizeof pages / sizeof *pages; i++)
 			if (thea_page_marked(raw + pages[i] * THEA_RAW176)) { printf("block %u of the image looks like a bad mark\n", b); wrong++; break; }
 	}
-	if (!data || !(fseeko(f, 0, SEEK_SET), image_block(f, 0, raw), kind(raw) == DATA)) die("the image has nothing in block 0");
+	image_block(f, 0, raw);
+	if (kind(raw) != DATA) die("the image has nothing in block 0");
 	if (wrong) die("this image cannot be restored on this machine");
-	printf("the image fits: %u blocks to write\n", data);
+
+	for (unsigned b = 0; b < BLOCKS; b++)
+		if (has[b] && !bad[b]) source[b] = b;
+
+	/* the fixed area: enough copies must survive */
+	int in_boot0 = 0, in_package = 0;
+	for (unsigned b = 0; b < 8; b++) in_boot0 |= bad[b] && has[b];
+	for (unsigned b = 8; b < 58; b++) in_package |= bad[b] && has[b];
+	if (in_boot0) {
+		unsigned boot0 = 0;
+		for (unsigned b = 0; b < 8; b += 2) boot0 += has[b] && !bad[b];
+		if (!boot0) die("no block is left for boot0");
+	}
+	if (in_package) copies_left(has, 8, 10, 10, 5, "the boot package");
+	if ((bad[58] && has[58]) || (bad[59] && has[59])) die("block 58 or 59 is bad, and what they hold cannot move");
+
+	for (unsigned b = FIXED; b < BLOCKS; b += 2) {
+		if (!bad[b] && !bad[b + 1]) continue;
+		if (spare[b / 2] || (!has[b] && !has[b + 1])) {           /* nothing to save: leave both unwritten */
+			source[b] = source[b + 1] = NONE;
+			continue;
+		}
+		unsigned to = 0;
+		for (int want = 2; want && !to; want--)
+			for (unsigned t = FIXED; t < BLOCKS; t += 2)
+				if (spare[t / 2] == want && !bad[t] && !bad[t + 1]) { to = t; break; }
+		if (!to) die("there is no spare pair of blocks left to move data into");
+		spare[to / 2] = 0;
+		source[b] = source[b + 1] = NONE;
+		source[to] = has[b] ? b : NONE;
+		source[to + 1] = has[b + 1] ? b + 1 : NONE;
+		printf("block %u or %u is bad here: their data goes to blocks %u and %u\n", b, b + 1, to, to + 1);
+		moved++;
+	}
+	for (unsigned b = 0; b < BLOCKS; b++) data += source[b] != NONE;
+	printf("the image fits: %u blocks to write%s\n", data, moved ? ", some moved around bad blocks" : "");
+}
+
+/* a block that is bad here without carrying a mark gets one, so that the restored system leaves it alone */
+static void mark_bad(unsigned b)
+{
+	static uint8_t zero[BLOCK_RAW];
+	if (marked(b)) return;
+	write_block(b, zero);
+	if (!marked(b)) printf("block %u could not be marked as bad\n", b);
 }
 
 /* every page within "limit" bits of what was meant */
@@ -307,8 +385,8 @@ static int close_to(unsigned b, const uint8_t *want, unsigned limit)
 static int restore_block(FILE *f, unsigned b)
 {
 	static uint8_t raw[BLOCK_RAW];
-	image_block(f, b, raw);
-	if (kind(raw) != DATA) return 0;                  /* the wipe left it erased */
+	if (source[b] == NONE) return 0;                  /* the wipe left it erased */
+	image_block(f, source[b], raw);
 	if (marked(b)) { printf("block %u is marked bad: not written\n", b); return -1; }
 	/* blank pages of an erased block can show a stray bit: allow that much before writing again */
 	for (int t = 0; t < TRIES; t++) {
@@ -325,7 +403,8 @@ static void restore(FILE *f)
 	unsigned failed = 0;
 	/* blocks 0..7 hold boot0 and go last, block 0 the very last: until then the machine falls back to FEL */
 	for (unsigned b = 8; b < BLOCKS; b++) {
-		if (!bad[b] && restore_block(f, b)) failed++;
+		if (bad[b]) mark_bad(b);
+		else if (restore_block(f, b)) failed++;
 		if (b % 256 == 255) printf("restoring: %u of %u blocks\n", b + 1, BLOCKS);
 	}
 	if (failed) die("some blocks could not be written: boot0 was left out, so the machine still starts in FEL mode");
@@ -486,11 +565,11 @@ int main(int argc, char **argv)
 	thea_nand_init();
 	if (!strcmp(cmd, "check")) { load_stream(argv[i + 1]); return 0; }
 	if (!strcmp(cmd, "stream")) { size_t total = load_stream(argv[i + 1]); open_chip(); write_stream(total); return 0; }
-	if (!strcmp(cmd, "fits")) { fits(open_image(argv[i + 1])); return 0; }
+	if (!strcmp(cmd, "fits")) { FILE *f = open_image(argv[i + 1]); fit(f); return 0; }
 	open_chip();
 	if (!strcmp(cmd, "wipe")) wipe();
 	else if (!strcmp(cmd, "backup")) backup(argv[i + 1]);
-	else if (!strcmp(cmd, "restore")) { FILE *f = open_image(argv[i + 1]); fits(f); restore(f); }
+	else if (!strcmp(cmd, "restore")) { FILE *f = open_image(argv[i + 1]); fit(f); restore(f); }
 	else write_raw(strtoul(argv[i + 1], NULL, 10), argv[i + 2]);
 	return 0;
 }

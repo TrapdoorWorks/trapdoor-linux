@@ -72,8 +72,17 @@ run restore "$W/image"
 for b in 0 2 5 100 200 4000; do cmp <(block $b) <(image $b) || fail "block $b was not restored"; done
 for b in 1 300 301; do is_byte $b 377 || fail "block $b should be erased"; done
 is_byte 1536 000 || fail "bad block 1536 was touched"
-# data for a block that is bad here is refused
-printf '100\n' > "$W/bad3"; "$W/thea-install" --bad "$W/bad3" --chip "$W/chip" fits "$W/image" && fail "restored over a bad block"
+# data for a block that is bad here moves to a spare pair, and the bad block gets a mark
+printf '100\n' > "$W/bad3"; "$W/thea-install" --bad "$W/bad3" --chip "$W/chip" wipe > /dev/null
+"$W/thea-install" --bad "$W/bad3" --chip "$W/chip" restore "$W/image" | tee "$W/fit.log" | grep -v restoring
+to=$(sed -n 's/^block 100 or 101 is bad here: their data goes to blocks \([0-9]*\) .*/\1/p' "$W/fit.log")
+[ -n "$to" ] || fail "nothing was moved"
+cmp <(block $to) <(image 100) || fail "block 100's data is not in block $to"
+is_byte 100 000 || fail "block 100 was not marked"
+is_byte 101 377 || fail "block 101 should be left erased"
+# boot0 with a bad copy: the others carry it; with none left, refused
+printf '2\n' > "$W/bad3"; "$W/thea-install" --bad "$W/bad3" --chip "$W/chip" fits "$W/image" || fail "one bad boot0 block stopped it"
+printf '0\n2\n' > "$W/bad3"; "$W/thea-install" --bad "$W/bad3" --chip "$W/chip" fits "$W/image" && fail "restored with no block for boot0"
 head -c 1000000 "$W/image" > "$W/short"; run fits "$W/short" && fail "took a cut-off chip image"
 # backup: pages in the stock format, some with flipped bits, plus pages in no known format
 cat > "$W/pages.c" <<'C'

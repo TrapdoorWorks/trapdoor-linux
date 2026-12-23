@@ -61,11 +61,11 @@ A short result file in plain words is written to the stick, apart from the detai
 | Piece | Today |
 |---|---|
 | NAND backup, verified | proven on one machine |
-| Restore of a whole-chip image | proven on one machine. It does not yet move data away from a bad block |
+| Restore of a whole-chip image | proven on one machine |
 | One guided PC program | `pc.py` has two command line steps |
 | Confirmation on the PC | an `ERASE` file on the stick, and a second run |
 | Light patterns | only "solid" after a finished install or restore |
-| Fitting a backup around blocks that are bad now | missing: such an image is refused |
+| Fitting a backup around blocks that are bad now | written, checked on a PC, not yet booted on a machine |
 | Plain result file | only a log |
 | Windows USB driver for FEL | the owner has to install it themselves |
 | Photos for the case and FEL button | none |
@@ -80,7 +80,7 @@ A short result file in plain words is written to the stick, apart from the detai
 
 ## Order of work
 
-1. Fitting a backup around bad blocks.
+1. Prove a fitted image boots.
 2. Lights and the result file.
 3. The guided program.
 4. Pictures and a written guide.
