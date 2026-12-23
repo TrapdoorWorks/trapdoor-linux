@@ -8,6 +8,8 @@
 |---|---|
 | `tf-a/` | BL31 patch |
 | `u-boot/` | patches, and the NAND, lights and button code |
+| `pack.py` | packs kernel, ramdisk and device tree into the startup image (`boot.stream`) |
+| `ramdisk/` | the startup ramdisk |
 | `make_dts.py` | turns the Orange Pi 3 device tree into this board's (run by `kernel/build.sh`) |
 
 ## Known problems
@@ -16,4 +18,4 @@
 
 ## Not here yet
 
-The startup ramdisk, the splash screen and the tool that writes the chain to the NAND.
+The splash screen, and the tools that write the startup image and the chain to the NAND.

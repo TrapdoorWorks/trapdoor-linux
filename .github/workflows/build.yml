@@ -93,6 +93,9 @@ jobs:
       - name: Pack the results
         run: |
           cp work/kernel/out/{Image,thea1200.dtb,thea_nand_blk.ko} out/
+          python3 boot/pack.py out/Image out/initramfs.cpio.xz out/thea1200.dtb out/boot.stream | tee logs/pack.log
+          echo "Startup image: $(sed 's/^out.boot.stream: //' logs/pack.log)" >> "$GITHUB_STEP_SUMMARY"
+          echo >> "$GITHUB_STEP_SUMMARY"
           tar -C work/finished --numeric-owner --exclude='./dev/*' --exclude='./proc/*' -czf out/trapdoor-root.tar.gz .
           (cd out && sha256sum * > SHA256SUMS && cat SHA256SUMS)
           {
