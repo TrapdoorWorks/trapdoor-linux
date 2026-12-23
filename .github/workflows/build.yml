@@ -79,11 +79,7 @@ jobs:
           mount --rbind /dev "$T/dev"
           mount --make-rslave "$T/dev"
           cp /etc/resolv.conf "$T/etc/resolv.conf"
-          # no services may start on the build machine
-          printf '#!/bin/sh\nexit 101\n' > "$T/usr/sbin/policy-rc.d"
-          chmod 755 "$T/usr/sbin/policy-rc.d"
           chroot "$T" /bin/sh /finish.sh 2>&1 | tee logs/finish.log
-          rm "$T/usr/sbin/policy-rc.d"
           # what a usable tree must have
           chroot "$T" dpkg-query -W amiberry sudo dropbear-bin
           if chroot "$T" sh -c 'ldd "$(command -v amiberry)"' | grep 'not found'; then exit 1; fi

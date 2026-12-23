@@ -6,6 +6,8 @@ set -e
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root LANG=C DEBIAN_FRONTEND=noninteractive DEBOOTSTRAP_DIR=/debootstrap
 U=${THEA_USER:-guru}
 /debootstrap/debootstrap --second-stage
+# no services may start while we are in a chroot
+printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d; chmod 755 /usr/sbin/policy-rc.d
 M=http://deb.debian.org/debian
 printf 'deb %s trixie main\ndeb %s trixie-updates main\ndeb http://security.debian.org/debian-security trixie-security main\n' \
   $M $M > /etc/apt/sources.list
@@ -14,7 +16,7 @@ apt-get -o APT::Sandbox::User=root update
 apt-get -o APT::Sandbox::User=root -o Dpkg::Options::=--path-exclude=/usr/share/man/* -o Dpkg::Options::=--path-exclude=/usr/share/locale/* \
   -o Dpkg::Options::=--path-exclude=/usr/share/doc/* -o Dpkg::Options::=--path-include=/usr/share/doc/*/copyright \
   install -y --no-install-recommends /root/amiberry/*.deb libgl1 libegl1 libgles2 libgbm1 libgl1-mesa-dri libegl-mesa0
-rm -rf /root/amiberry
+rm -rf /root/amiberry /usr/sbin/policy-rc.d
 id "$U" >/dev/null 2>&1 || useradd -m -s /bin/bash -G sudo,audio,video,input "$U"
 mkdir -p /usr/local/share/consolefonts
 gzip -dc /usr/share/consolefonts/Uni2-Terminus32x16.psf.gz > /usr/local/share/consolefonts/ter16x32.psf
