@@ -1,16 +1,17 @@
 Programs in this download that other people made
 
-on-your-pc\Drivers\zadig-2.9.exe
+windows\Drivers\zadig-2.9.exe
   Zadig, by Pete Batard and contributors. Installs the USB driver Windows needs for FEL mode.
   Unchanged copy of the official release: https://github.com/pbatard/libwdi/releases/tag/v1.5.1
   Licence: GNU General Public License v3 or later (https://www.gnu.org/licenses/gpl-3.0.html).
   Source code: https://github.com/pbatard/libwdi/archive/refs/tags/v1.5.1.zip
   It is built on libwdi, Copyright (c) 2010-2024 Pete Batard et al., GNU Lesser General Public License v3 or later.
 
-on-your-pc\sunxi-fel.exe
+windows\sunxi-fel.exe and linux/sunxi-fel
   sunxi-fel, from the sunxi-tools project. Loads the installer over USB. Built by this project's GitHub workflow from
   the unchanged source: https://github.com/linux-sunxi/sunxi-tools/tree/2549daa189bb3559470a667bddfa6e3afbc428bc
   Licence: GNU General Public License v2 or later (https://www.gnu.org/licenses/old-licenses/gpl-2.0.html).
   It has inside it libusb (LGPL v2.1 or later, https://github.com/libusb/libusb), zlib (zlib licence,
   https://zlib.net) and libfdt (GPL v2 or later / BSD, https://github.com/dgibson/dtc), as packaged by MSYS2
-  (https://packages.msys2.org).
+  (https://packages.msys2.org). The Linux one has zlib and libfdt inside it, as packaged by Ubuntu, and uses the
+  libusb already on the PC.

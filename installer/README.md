@@ -3,14 +3,14 @@
 **It erases the whole NAND.** The backup, restoring a whole-chip image and the check-only run have been done on one
 machine. **Installing Linux has not been run yet.**
 
-Download `trapdoor-<version>` from a release or a build. It holds `START-HERE.txt`, the steps for an owner:
-`on-your-pc` (with `start.cmd`, `start.sh`, `sunxi-fel.exe` and the Windows driver tool) stays on the PC, and `trapdoor`
-is copied to an exFAT or FAT32 USB stick.
+Download `trapdoor-<version>-pc` and `trapdoor-<version>-stick` from a release or a build. The first holds `START-HERE.txt`, the steps for an owner:
+`windows` (`start.cmd`, `sunxi-fel.exe`, the driver tool), `linux` (`start.sh`, `sunxi-fel`) and `boot` (what either one
+sends) stay together on the PC. The second holds the `trapdoor` folder for an exFAT or FAT32 USB stick.
 
 1. Windows, once per PC: with the machine in FEL mode, run `Drivers\zadig-2.9.exe` and install WinUSB for USB ID
-   1F3A EFE8. Linux and macOS need no driver, only the `sunxi-tools` package.
+   1F3A EFE8. Linux needs no driver; macOS needs the `sunxi-tools` package.
 2. For network login, add your SSH public key to the stick's `trapdoor` folder as `authorized_keys`.
-3. Put the stick in the machine and connect a screen. Run `start.cmd` or `sh start.sh`, with the machine in FEL mode.
+3. Put the stick in the machine and connect a screen. Run `windows\start.cmd` or `sh linux/start.sh`, with the machine in FEL mode.
 4. Choose from the menu on the screen with the mouse, the gamepad or a keyboard. Nothing is erased until a button has
    been held down on "Yes" for three seconds. Reports go to the screen and to `trapdoor/install.log` on the stick.
 
@@ -21,13 +21,14 @@ called `BACKUP` makes a backup and stops.
 
 ## Versions
 
+The image is named for its version (`trapdoor-0.1.0-1a2b3c4.raw`), and the menu offers each one it finds on the stick.
 `VERSION` at the top of the repository holds the number; a build adds its commit (`0.1.0+1a2b3c4`), shown on the menu, in
 `install.log`, in a backup's `.details`, in `START-HERE.txt` and in `/etc/thea-root` on the installed system. Pushing the
 tag `v<number>` publishes the download as a release.
 
 ## What installing writes
 
-Linux comes as one file, `trapdoor.raw`: the whole NAND, the same kind of file as a backup. The build puts boot0, U-Boot,
+Linux comes as one file, `trapdoor-<version>.raw`: the whole NAND, the same kind of file as a backup. The build puts boot0, U-Boot,
 the startup image and the Linux file system in it at their usual places, and the installer writes it with the same restore
 it uses for backups. Bad blocks on the machine are dealt with while writing: the startup image and Linux move along to the
 next good block; boot0 and U-Boot have spare copies.

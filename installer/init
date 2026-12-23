@@ -26,7 +26,7 @@ shells() {
 }
 
 mkdir -p /stick /rw
-V=$(cat /version 2>/dev/null)
+V=$(cat /version 2>/dev/null || echo preview)
 S=; n=0
 while [ -z "$S" ] && [ $n -lt 30 ]; do
   for d in /dev/sd[a-z] /dev/sd[a-z][0-9]; do
@@ -120,16 +120,20 @@ restore() {
   echo 1 > /sys/class/leds/thea1200:green:hdd/brightness 2>/dev/null
 }
 
-# Linux is one whole-chip image, trapdoor.raw, installed by the same restore as a backup
+# Linux is one whole-chip image, trapdoor-<version>.raw, installed by the same restore as a backup.
+# $LINUX: the one chosen in the menu; unattended, the last by name
 install() {
   step "checking the stick (a few minutes)"
-  [ -f $S/trapdoor.raw ] || { fail "trapdoor.raw is missing"; return; }
-  [ "$(sha256sum $S/trapdoor.raw | cut -c1-64)" = "$(cut -c1-64 $S/trapdoor.raw.sha256 2>/dev/null)" ] ||
-    { fail "trapdoor.raw is damaged or has no checksum (trapdoor.raw.sha256)"; return; }
+  img=$LINUX
+  [ -n "$img" ] || for f in $S/trapdoor-*.raw; do img=${f##*/}; done
+  [ -f "$S/$img" ] || { fail "there is no trapdoor-<version>.raw on the stick"; return; }
+  echo "installing $img"
+  [ "$(sha256sum $S/$img | cut -c1-64)" = "$(cut -c1-64 $S/$img.sha256 2>/dev/null)" ] ||
+    { fail "$img is damaged or has no checksum ($img.sha256)"; return; }
   [ -f $S/authorized_keys ] || echo "note: no authorized_keys, so nobody will be able to log in over the network"
   nand install=1 || { fail "the NAND driver did not start"; return; }
   find_bad || return
-  thea-install --bad $B fits $S/trapdoor.raw || { fail "the image"; return; }
+  thea-install --bad $B fits $S/$img || { fail "the image"; return; }
   take_backup || return                       # no backup, no erase
   took
 
@@ -138,7 +142,7 @@ install() {
   step "erasing the NAND"
   thea-install --bad $B wipe || { fail "erase"; return; }
   step "writing Linux (about ten minutes)"
-  thea-install --bad $B restore $S/trapdoor.raw || { fail "writing Linux"; return; }
+  thea-install --bad $B restore $S/$img || { fail "writing Linux"; return; }
 
   if [ -f $S/authorized_keys ]; then
     step "adding your SSH key"
@@ -174,7 +178,9 @@ else
     mine=$(my_backup)
     [ -f $S/$mine ] && set -- "$@" "Restore your backup"
     [ -f $S/stock.raw ] && set -- "$@" "Restore the image stock.raw"
-    [ -f $S/trapdoor.raw ] && set -- "$@" "Install Linux"
+    for f in $S/trapdoor-*.raw; do
+      [ -f "$f" ] && { f=${f##*/trapdoor-}; set -- "$@" "Install Linux ${f%.raw}"; }
+    done
     set -- "$@" "Finished"
     thea-menu --out /dev/tty1 --scene /scene.raw "Trapdoor $V. What would you like to do?" "$@"
     n=$?
@@ -184,7 +190,7 @@ else
       "Back up"*) run backup_only ;;
       "Restore your"*) IMG=$mine; run restore ;;
       "Restore the"*) IMG=stock.raw; run restore ;;
-      Install*) run install ;;
+      Install*) LINUX=trapdoor-${chosen#Install Linux }.raw; run install ;;
       *) break ;;
     esac
     echo; echo "press Enter or a button for the menu"
