@@ -51,8 +51,47 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  system:
-    name: kernel, root and ramdisk
+  kernel:
+    runs-on: ubuntu-24.04-arm
+    container: debian:trixie
+    steps:
+      - name: Install build tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl gcc libc6-dev make patch flex bison bc \
+            python3 libssl-dev libelf-dev kmod xz-utils
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        id: kernel
+        with:
+          path: work/kernel/out
+          key: kernel-v1-${{ hashFiles('kernel/**', 'boot/make_dts.py') }}
+      - name: Build the kernel
+        if: steps.kernel.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p logs
+          bash kernel/build.sh work 2>&1 | tee logs/kernel.log
+          # config.sh only reports options that did not survive; here that is an error
+          grep -q 'checks failed: 0' logs/kernel.log
+      # one tar file: artifacts do not keep links or permissions
+      - name: Pack for the other jobs
+        run: tar -C work/kernel/out -czf work/kernel.tar.gz .
+      - uses: actions/upload-artifact@v7
+        with:
+          name: kernel
+          path: work/kernel.tar.gz
+          compression-level: 0
+          retention-days: 14
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: logs-kernel
+          path: logs/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  root:
+    name: root file system
     runs-on: ubuntu-24.04-arm
     container:
       image: debian:trixie
@@ -62,29 +101,17 @@ jobs:
       - name: Install build tools
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends ca-certificates git curl wget gcc libc6-dev make patch flex bison bc \
-            python3 libssl-dev libelf-dev kmod xz-utils gpgv debian-archive-keyring mtd-utils
+          apt-get install -y --no-install-recommends ca-certificates git curl wget gcc libc6-dev make python3 xz-utils gpgv \
+            debian-archive-keyring mtd-utils
       - uses: actions/checkout@v7
 
-      - uses: actions/cache@v6
-        id: kernel
-        with:
-          path: work/kernel/out
-          key: kernel-v1-${{ hashFiles('kernel/**', 'boot/make_dts.py') }}
-      - name: Make the log folder
-        run: mkdir -p logs
-
-      - name: Build the kernel
-        if: steps.kernel.outputs.cache-hit != 'true'
+      # without the kernel's modules, so that this need not wait for the kernel
+      - name: First stage
         run: |
-          bash kernel/build.sh work 2>&1 | tee logs/kernel.log
-          # config.sh only reports options that did not survive; here that is an error
-          grep -q 'checks failed: 0' logs/kernel.log
+          mkdir -p logs
+          bash rootfs/build.sh work/root - work/first-stage.tar.gz 2>&1 | tee logs/first-stage.log
 
-      - name: Build the root file system, first stage
-        run: bash rootfs/build.sh work/root work/kernel/out work/first-stage.tar.gz 2>&1 | tee logs/first-stage.log
-
-      - name: Run the second stage
+      - name: Second stage
         run: |
           T=$PWD/work/finished
           mkdir -p "$T"
@@ -98,41 +125,108 @@ jobs:
           # what a usable tree must have
           chroot "$T" dpkg-query -W amiberry sudo dropbear-bin
           umount -R -l "$T/dev"; umount -l "$T/proc"
-          # how much of the NAND the tree takes: a UBIFS image with the machine's block sizes and compression
-          measure() {
-            mkfs.ubifs -r "$T" -m 2048 -e 126976 -c 3575 -x lzo -o work/measure.ubifs
-            echo "$1: unpacked $(du -sm "$T" | cut -f1) MB, on the NAND $(( $(stat -c %s work/measure.ubifs) / 1000000 )) MB" | tee -a logs/size.log
-            rm work/measure.ubifs
-          }
-          measure "before trim"
+
+      - name: Trim
+        run: |
+          T=$PWD/work/finished
+          sh rootfs/measure.sh "$T" "before trim" | tee logs/size.log
           chroot "$T" /bin/sh /trim.sh 2>&1 | tee logs/trim.log
-          measure "after trim"
+          sh rootfs/measure.sh "$T" "after trim" | tee -a logs/size.log
           sed 's/$/  /' logs/size.log >> "$GITHUB_STEP_SUMMARY"
-          echo >> "$GITHUB_STEP_SUMMARY"
           if chroot "$T" sh -c 'ldd "$(command -v amiberry)"' | grep 'not found'; then exit 1; fi
 
-      - name: Build the startup ramdisk
+      - name: Pack for the image job
+        run: tar -C work/finished --numeric-owner --exclude='./dev/*' --exclude='./proc/*' -czf work/root-tree.tar.gz .
+      - uses: actions/upload-artifact@v7
+        with:
+          name: root-tree
+          path: work/root-tree.tar.gz
+          compression-level: 0
+          retention-days: 1
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: logs-root
+          path: logs/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  ramdisk:
+    name: startup ramdisk
+    needs: kernel
+    runs-on: ubuntu-24.04-arm
+    container: debian:trixie
+    steps:
+      - name: Install build tools
         run: |
-          mkdir -p out
-          python3 boot/ramdisk/build.py work/kernel/out/modroot work/finished/usr/bin/busybox \
-            work/kernel/out/thea_nand_blk.ko out/initramfs.cpio.xz
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates git python3 kmod busybox-static
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: kernel
+          path: in
+      - name: Build the ramdisk
+        run: |
+          mkdir -p work/kernel out
+          tar -C work/kernel -xzf in/kernel.tar.gz
+          python3 boot/ramdisk/build.py work/kernel/modroot /usr/bin/busybox work/kernel/thea_nand_blk.ko out/initramfs.cpio.xz
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ramdisk
+          path: out/initramfs.cpio.xz
+          compression-level: 0
+          retention-days: 14
+
+  image:
+    name: images
+    needs: [kernel, root, ramdisk]
+    runs-on: ubuntu-24.04-arm
+    container: debian:trixie
+    steps:
+      - name: Install tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates git python3 mtd-utils
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: kernel
+          path: in
+      - uses: actions/download-artifact@v8
+        with:
+          name: root-tree
+          path: in
+      - uses: actions/download-artifact@v8
+        with:
+          name: ramdisk
+          path: in
+
+      - name: Put the root together
+        run: |
+          mkdir -p work/kernel work/finished
+          tar -C work/kernel -xzf in/kernel.tar.gz
+          tar -C work/finished --numeric-owner -xzf in/root-tree.tar.gz
+          sh rootfs/add-modules.sh work/finished work/kernel
 
       - name: Pack the results
         run: |
-          cp work/kernel/out/{Image,thea1200.dtb,thea_nand_blk.ko} out/
-          python3 boot/pack.py out/Image out/initramfs.cpio.xz out/thea1200.dtb out/boot.stream | tee logs/pack.log
-          echo "Startup image: $(sed 's/^out.boot.stream: //' logs/pack.log)" >> "$GITHUB_STEP_SUMMARY"
-          echo >> "$GITHUB_STEP_SUMMARY"
-          tar -C work/finished --numeric-owner --exclude='./dev/*' --exclude='./proc/*' -czf out/trapdoor-root.tar.gz .
+          mkdir -p out
+          cp work/kernel/{Image,thea1200.dtb,thea_nand_blk.ko} in/initramfs.cpio.xz out/
+          python3 boot/pack.py out/Image out/initramfs.cpio.xz out/thea1200.dtb out/boot.stream | tee pack.log
+          tar -C work/finished --numeric-owner -czf out/trapdoor-root.tar.gz .
           (cd out && sha256sum * > SHA256SUMS && cat SHA256SUMS)
           {
+            echo "Startup image: $(sed 's/^out.boot.stream: //' pack.log)"
+            echo
+            sh rootfs/measure.sh work/finished "Root with the kernel's modules"
+            echo
             echo "| | size |"
             echo "|---|---|"
-            echo "| root tree, unpacked | $(du -sh work/finished | cut -f1) |"
             for f in out/trapdoor-root.tar.gz out/Image out/initramfs.cpio.xz out/thea1200.dtb; do
               echo "| ${f#out/} | $(du -h "$f" | cut -f1) |"
             done
-          } >> "$GITHUB_STEP_SUMMARY"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v7
         with:
@@ -140,11 +234,4 @@ jobs:
           path: out/
           if-no-files-found: error
           compression-level: 0
-          retention-days: 14
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: logs
-          path: logs/
-          if-no-files-found: ignore
           retention-days: 14

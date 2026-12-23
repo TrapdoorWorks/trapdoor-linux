@@ -3,13 +3,14 @@
 # and the kernel modules. The second stage runs on the ARM processor: unpack the tar file there and run /finish.sh in a chroot.
 #
 # usage: rootfs/build.sh <work directory, on a Linux file system> <kernel output (kernel/build.sh's out)> <out.tar.gz>
+# With - for the kernel output the modules are left out; add-modules.sh puts them in later.
 # Needs: curl wget gpgv xz dpkg unshare make python3, aarch64-linux-gnu-gcc, and Debian's archive keyring (KEYRING=path, default below).
 # Downloads from MIRROR (signatures checked) and Amiberry from its releases on GitHub (checksum checked).
 # ONLY_OURS=1 adds our part to a tree that is already there (no download), for working on the scripts.
 set -euo pipefail
-[ $# = 3 ] || { sed -n 's/^# \{0,1\}//; 2,10p' "$0"; exit 2; }
+[ $# = 3 ] || { sed -n 's/^# \{0,1\}//; 2,9p' "$0"; exit 2; }
 here=$(cd "$(dirname "$0")" && pwd)
-W=$(realpath -m "$1"); K=$(realpath "$2"); OUT=$(realpath -m "$3")
+W=$(realpath -m "$1"); K=$2; [ "$K" = - ] || K=$(realpath "$K"); OUT=$(realpath -m "$3")
 KEYRING=${KEYRING:-/usr/share/keyrings/debian-archive-keyring.gpg}
 MIRROR=${MIRROR:-http://deb.debian.org/debian}
 CC=${CC_ARM64:-aarch64-linux-gnu-gcc}
@@ -17,7 +18,7 @@ CC=${CC_ARM64:-aarch64-linux-gnu-gcc}
 AMI_URL=https://github.com/BlitterStudio/amiberry/releases/download/v8.6.0/amiberry-v8.6.0-debian-trixie-arm64.zip
 AMI_SHA=6540c590860d0013d6e03e87d2039cbc1d05ffaaf35604a0a0c41c108f1f1659
 R=$W/tree
-[ -d "$K/modroot/lib/modules" ] || { echo "no kernel modules in $K/modroot: run kernel/build.sh first"; exit 1; }
+[ "$K" = - ] || [ -d "$K/modroot/lib/modules" ] || { echo "no kernel modules in $K/modroot: run kernel/build.sh first"; exit 1; }
 
 first_stage() {
   [ -f "$KEYRING" ] || { echo "no Debian keyring at $KEYRING (package debian-archive-keyring, or set KEYRING)"; exit 1; }
@@ -62,9 +63,7 @@ ours() {
   "$CC" -O2 -Wall -static -pthread -o "$R/usr/local/sbin/thea-cpuclk" "$here/../tools/thea-cpuclk.c"
   "$CC" -O2 -Wall -static -o "$R/usr/local/sbin/thea-button" "$here/../tools/thea-button.c"
   "$CC" -O2 -Wall -static -o "$R/usr/local/bin/bigfont" "$here/../tools/bigfont.c"
-  # the kernel's modules (/lib is /usr/lib)
-  rm -rf "$R/usr/lib/modules"; cp -r "$K/modroot/lib/modules" "$R/usr/lib/"
-  rm -f "$R"/usr/lib/modules/*/build "$R"/usr/lib/modules/*/source
+  [ "$K" = - ] || sh "$here/add-modules.sh" "$R" "$K"
   ln -sfn ../bin/busybox "$R/usr/sbin/init"
   ln -sfn openssh/sftp-server "$R/usr/lib/sftp-server"
   echo "trapdoor-linux root, built $(date -u +%F)" > "$R/etc/thea-root"
