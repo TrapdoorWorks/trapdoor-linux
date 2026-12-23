@@ -25,7 +25,7 @@ ninja -C "$W/build"
 DESTDIR="$W/dest" meson install -C "$W/build" > "$W/install.log"
 
 # Debian's packages, with our libraries in place of theirs and without the dependency on LLVM
-mkdir "$W/orig"; cd "$W/orig"
+mkdir "$W/orig" "$W/pkg"; cd "$W/orig"
 apt-get download mesa-libgallium libgl1-mesa-dri libegl-mesa0 libglx-mesa0 libgbm1
 for deb in *.deb; do
   P=$W/pkg/${deb%%_*}
