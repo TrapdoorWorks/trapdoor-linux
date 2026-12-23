@@ -34,8 +34,8 @@ zeros or all blank in the image are left erased.
 
 If a block is bad on the machine now but the image has data for it, that data moves to a spare pair of blocks: the stock
 system finds it by the tags on its pages. Boot0 and the boot package sit at fixed places and exist in several copies, so
-there a copy on a bad block is left out. Tried on a PC with another machine's image, which reassembles into the same
-partitions afterwards; **a moved block has not been booted on a machine yet.**
+there a copy on a bad block is left out. Tried on one machine with 21 pairs moved, 12 of them holding the start of the
+boot partition: the stock system started. Another machine's image has only been fitted on a PC.
 boot0 is written last. Once the stock system is back the machine no longer starts in FEL mode by itself.
 
 On the machine it was tried on (stock 1.0.5, five bad blocks) the erase and restore took about ten minutes and the
