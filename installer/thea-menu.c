@@ -4,6 +4,14 @@
  *
  *   thea-menu [--hold <item>] [--out <tty>] [--scene <picture>] [--fb <device>] [--dev <event file>] <title> <item> [<item>...]
  *
+ *   thea-menu --progress [--scene <picture>] [--fb <device>] <title> <warning>
+ *
+ * With --progress it shows how a long job is going instead: it reads the installer's output on standard input, shows the
+ * step ("== ..."), a bar and the time left ("... N of M blocks (S s)", S for the last 256), and ends on DONE or, after
+ * "FAILED: ...", STOPPED. While a step has no figures a block moves along the bar over a running clock, so that it is seen
+ * to be alive. A line "ASK" stops all drawing until the next step: a question is about to be put on the screen.
+ * Without a picture the lines are passed on to --out as they come.
+ *
  * The exit status is the number of the item chosen, counting from 1; 100 if the menu could not run.
  * Up and down: arrow keys, the stick or d-pad, or moving the mouse. Choose: Enter, any pad button, or a mouse click.
  * --hold <item>   that item is taken only when the button has been held down for three seconds: for anything that erases.
@@ -79,7 +87,7 @@ static void find_devices(const char *only)
 #define HIGH 398
 
 static const unsigned char FONT[59][7] = {   /* " " to "Z", five bits a row */
-	{0,0,0,0,0,0,0},{4,4,4,4,4,0,4},{0,0,0,0,0,0,0},{0,0,0,0,0,0,0},{0,0,0,0,0,0,0},{0,0,0,0,0,0,0},{0,0,0,0,0,0,0},{4,4,8,0,0,0,0},
+	{0,0,0,0,0,0,0},{4,4,4,4,4,0,4},{0,0,0,0,0,0,0},{0,0,0,0,0,0,0},{0,0,0,0,0,0,0},{24,25,2,4,8,19,3},{0,0,0,0,0,0,0},{4,4,8,0,0,0,0},
 	{2,4,8,8,8,4,2},{8,4,2,2,2,4,8},{0,0,0,0,0,0,0},{0,4,4,31,4,4,0},{0,0,0,0,12,4,8},{0,0,0,14,0,0,0},{0,0,0,0,0,12,12},{0,1,2,4,8,16,0},
 	{14,17,19,21,25,17,14},{4,12,4,4,4,4,14},{14,17,1,2,4,8,31},{30,1,1,14,1,1,30},{2,6,10,18,31,2,2},{31,16,30,1,1,17,14},{14,16,16,30,17,17,14},{31,1,2,4,8,8,8},
 	{14,17,17,14,17,17,14},{14,17,17,15,1,1,14},{0,12,12,0,12,12,0},{0,0,0,0,0,0,0},{0,0,0,0,0,0,0},{0,0,0,0,0,0,0},{0,0,0,0,0,0,0},{14,17,1,2,4,0,4},
@@ -155,6 +163,15 @@ static int words(const char *s, int most, int y, int size, uint32_t colour)
 	return y;
 }
 
+static void present(void)
+{
+	for (unsigned j = 0; j < fbh; j++) {
+		const uint32_t *from = canvas + (size_t)(j * SH / fbh) * SW;
+		if (fbw == SW) memcpy(fb + (size_t)j * stride, from, SW * 4);
+		else for (unsigned i = 0; i < fbw; i++) fb[(size_t)j * stride + i] = from[i * SW / fbw];
+	}
+}
+
 static void paint(const char *title, char **item, int count, int at, int hold, int percent)
 {
 	memcpy(canvas, scene, SW * SH * 4);
@@ -173,11 +190,7 @@ static void paint(const char *title, char **item, int count, int at, int hold, i
 		const char *help = !devs ? "plug in a mouse, pad or keyboard" : at == hold ? "hold the button to choose" : "up and down, then press";
 		line(help, strlen(help), TOP + HIGH - 30, 2, 0x8c8698, 0);
 	}
-	for (unsigned j = 0; j < fbh; j++) {
-		const uint32_t *from = canvas + (size_t)(j * SH / fbh) * SW;
-		if (fbw == SW) memcpy(fb + (size_t)j * stride, from, SW * 4);
-		else for (unsigned i = 0; i < fbw; i++) fb[(size_t)j * stride + i] = from[i * SW / fbw];
-	}
+	present();
 }
 
 static void draw(const char *title, char **item, int count, int at, int hold, int percent)
@@ -194,6 +207,106 @@ static void draw(const char *title, char **item, int count, int at, int hold, in
 		fprintf(out, "\n  up and down to move, a button or Enter to choose\n");
 	if (!devs) fprintf(out, "\n  plug in the mouse, the gamepad or a keyboard\n");
 	fflush(out);
+}
+
+/* ---------------------------------------------------------------- how a long job is going */
+
+enum { WORKING, DONE, STOPPED };
+
+/* "seconds" is how long the step has run, "tick" moves the block along when there is no percentage */
+static void job(const char *title, const char *step, int percent, int left, const char *note, int state, const char *said,
+		int seconds, long long tick)
+{
+	if (!fb) return;
+	ioctl(fileno(out), KDSETMODE, KD_GRAPHICS);      /* a question asked in between sets the console back */
+	memcpy(canvas, scene, SW * SH * 4);
+	line("TRAPDOOR", 8, TOP + 22, 6, 0, 1);
+	words(title, 32, TOP + 90, 3, 0xaaa4b6);
+	if (state == WORKING) {
+		words(step, 32, TOP + 154, 3, 0xf0eee6);
+		box(LEFT + 60, TOP + 232, WIDE - 120, 28, 0x39343f);
+		if (percent >= 0) {
+			char text[64];
+			box(LEFT + 60, TOP + 232, (WIDE - 120) * percent / 100, 28, 0xffaa22);
+			if (left < 0) snprintf(text, sizeof text, "%d%%", percent);
+			else if (left < 90) snprintf(text, sizeof text, "%d%%   about %d seconds left", percent, (left + 9) / 10 * 10);
+			else snprintf(text, sizeof text, "%d%%   about %d minutes left", percent, (left + 30) / 60);
+			line(text, strlen(text), TOP + 274, 2, 0x8c8698, 0);
+		} else {
+			char text[32];
+			int room = WIDE - 120 - 100, at = tick / 6 % (2 * room);           /* there and back */
+			box(LEFT + 60 + (at < room ? at : 2 * room - at), TOP + 232, 100, 28, 0xffaa22);
+			snprintf(text, sizeof text, "%d:%02d", seconds / 60, seconds % 60);
+			line(text, strlen(text), TOP + 274, 2, 0x8c8698, 0);
+		}
+		words(note, 44, TOP + HIGH - 62, 2, 0xffcc44);
+	} else {
+		const char *big = state == DONE ? "DONE" : "STOPPED";
+		line(big, strlen(big), TOP + 150, 9, state == DONE ? 0x77cc55 : 0xee4433, 0);
+		words(said, 44, TOP + 244, 2, 0xf0eee6);
+		line("press a button", 14, TOP + HIGH - 30, 2, 0x8c8698, 0);
+	}
+	present();
+}
+
+/* the next line of standard input: 1 with a line, 0 when none has come within "wait" ms, -1 at the end */
+static int next_line(char *l, size_t size, int wait)
+{
+	static char held[512];
+	static size_t n;
+	static int ended;
+	for (;;) {
+		char *end = memchr(held, '\n', n);
+		if (end || n == sizeof held || (ended && n)) {
+			size_t len = end ? (size_t)(end - held) : n, used = end ? len + 1 : len;
+			snprintf(l, size, "%.*s", (int)len, held);
+			memmove(held, held + used, n -= used);
+			return 1;
+		}
+		if (ended) return -1;
+		struct pollfd p = { .fd = 0, .events = POLLIN };
+		if (poll(&p, 1, wait) == 0) return 0;
+		ssize_t got = read(0, held + n, sizeof held - n);
+		if (got > 0) n += got; else ended = 1;
+	}
+}
+
+/* follows the installer's output until it ends; the full text is for the log, this shows only what matters */
+static void follow(const char *title, const char *note)
+{
+	char l[256], step[128] = "starting", said[200] = "";
+	int percent = -1, left = -1, state = WORKING, asked = 0, got;
+	long long began = ms();
+	for (;;) {
+		if (fb && !asked)
+			job(title, step, percent, left, note, WORKING, said, (ms() - began) / 1000, ms() - began);
+		/* only the moving block needs drawing when nothing is said */
+		got = next_line(l, sizeof l, fb && !asked && percent < 0 ? 200 : -1);
+		if (got < 0) break;
+		if (!got) continue;
+		if (!fb) { fprintf(out, "%s\n", l); fflush(out); continue; }
+		l[strcspn(l, "\r")] = 0;
+		unsigned done, all, seconds;
+		const char *colon = strstr(l, ": ");
+		if (!strncmp(l, "== ", 3)) {
+			snprintf(step, sizeof step, "%.127s", l + 3);
+			percent = left = -1;
+			asked = 0;
+			began = ms();
+		} else if (!strcmp(l, "ASK")) {
+			asked = 1;
+		} else if (!strncmp(l, "FAILED: ", 8)) {
+			snprintf(said, sizeof said, "what failed: %.100s. your machine can still be recovered. send install.log from the stick.", l + 8);
+			state = STOPPED;
+		} else if (!strncmp(l, "DONE. ", 6)) {
+			if (state != STOPPED) { snprintf(said, sizeof said, "%.199s", l + 6); state = DONE; }
+		} else if (colon && sscanf(colon + 2, "%u of %u blocks (%u s)", &done, &all, &seconds) == 3 && all && done <= all) {
+			percent = done * 100ULL / all;
+			left = done && done < all && seconds ? (int)((unsigned long long)seconds * (all - done) / 256) : -1;
+		}
+	}
+	if (state == WORKING) { snprintf(said, sizeof said, "it ended early. send install.log from the stick."); state = STOPPED; }
+	if (fb) job(title, step, percent, left, note, state, said, 0, 0);
 }
 
 /* what one event asks for */
@@ -228,6 +341,8 @@ int main(int argc, char **argv)
 {
 	int i = 1, hold = -1;
 	const char *only = NULL, *tty = NULL, *art = NULL, *device = "/dev/fb0";
+	int progress = argc > 1 && !strcmp(argv[1], "--progress");
+	if (progress) i = 2;
 	for (; i + 1 < argc && !strncmp(argv[i], "--", 2); i += 2) {
 		if (!strcmp(argv[i], "--hold")) hold = atoi(argv[i + 1]) - 1;
 		else if (!strcmp(argv[i], "--out")) tty = argv[i + 1];
@@ -237,6 +352,14 @@ int main(int argc, char **argv)
 		else return FAILED;
 	}
 	if (argc - i < 2 || argc - i > 20) { fprintf(stderr, "usage: thea-menu [--hold <item>] <title> <item>...\n"); return FAILED; }
+	if (progress) {
+		if (art) picture(art, device);
+		/* never give up: the job writing to this pipe would be cut off with it */
+		out = tty ? fopen(tty, "w") : NULL;
+		if (!out) out = stdout;
+		follow(argv[i], argv[i + 1]);
+		return 0;
+	}
 	const char *title = argv[i++];
 	char **item = argv + i;
 	int count = argc - i, at = 0;

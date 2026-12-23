@@ -49,7 +49,7 @@ fail() { echo; echo "FAILED: $*"; echo "nothing more will be written. Run the in
 find_bad() {
   B=/tmp/bad
   extra=; [ -f $S/bad-blocks.txt ] && extra="--bad $S/bad-blocks.txt"
-  step "finding the bad blocks"
+  step "checking your machine"
   thea-install $extra scan $B || { fail "the scan"; return 1; }
   cp $B $S/bad-blocks-found.txt
 }
@@ -61,6 +61,7 @@ confirm() {
     mv $S/ERASE $S/ERASE.used && sync || { fail "cannot write to the stick"; return 1; }
     return 0
   fi
+  echo ASK; sleep 1      # the progress screen stops drawing before the question appears
   thea-menu --out /dev/tty1 --scene /scene.raw --hold 2 "$1" "No, go back" "Yes, erase the NAND"
   [ $? -eq 2 ] && return 0
   echo; echo "Nothing was written."
@@ -83,9 +84,10 @@ take_backup() {
   fi
   free=$(df -k $S | tail -n 1 | awk '{print $(NF-2)}')
   [ "$free" -ge 570000 ] || { fail "the stick needs 600 MB free for the backup"; return 1; }
-  step "backing up the NAND (several minutes)"
+  step "reading your machine"
   thea-install --bad $B backup $S/$n || { fail "the backup"; return 1; }
   echo "made by trapdoor $V" >> $S/$n.details
+  step "checking the copy on the stick"
   (cd $S && sha256sum $n > $n.sha256) && sync || { fail "cannot write to the stick"; return 1; }
   echo "your backup is trapdoor/$n: copy it somewhere safe. It is this machine's own and not for sharing."
 }
@@ -95,14 +97,14 @@ backup_only() {
   find_bad || return
   take_backup || return
   took
-  echo; echo "DONE. Nothing on the NAND was changed."
+  echo; echo "DONE. Nothing was changed. Copy the backup files to your PC."
   echo 1 > /sys/class/leds/thea1200:green:hdd/brightness 2>/dev/null
 }
 
 # $IMG: this machine's own backup, or stock.raw (put there from the PC)
 restore() {
   img=${IMG:-stock.raw}
-  step "checking the stick (a few minutes)"
+  step "checking the stick"
   # the .sha256 file starts with the checksum; the name after it does not matter, so a renamed backup keeps its own
   [ "$(sha256sum $S/$img | cut -c1-64)" = "$(cut -c1-64 $S/$img.sha256 2>/dev/null)" ] ||
     { fail "$img is damaged or has no checksum ($img.sha256)"; return; }
@@ -110,10 +112,10 @@ restore() {
   find_bad || return
   thea-install --bad $B fits $S/$img || { fail "the image"; return; }
   took
-  confirm "The image is whole and fits this machine. Erase the NAND and restore it?" || return 0
-  step "erasing the NAND"
+  confirm "The image is whole and fits this machine. Erase the NAND and restore it?" || { echo "DONE. Nothing was erased."; return 0; }
+  step "erasing"
   thea-install --bad $B wipe || { fail "erase"; return; }
-  step "restoring (about ten minutes)"
+  step "writing your machine back"
   thea-install --bad $B restore $S/$img || { fail "restore"; return; }
   took
   echo; echo "DONE. Remove the stick, unplug the power, plug it in again and press the power button."
@@ -123,7 +125,7 @@ restore() {
 # Linux is one whole-chip image, trapdoor-<version>.raw, installed by the same restore as a backup.
 # $LINUX: the one chosen in the menu; unattended, the last by name
 install() {
-  step "checking the stick (a few minutes)"
+  step "checking the stick"
   img=$LINUX
   [ -n "$img" ] || for f in $S/trapdoor-*.raw; do img=${f##*/}; done
   [ -f "$S/$img" ] || { fail "there is no trapdoor-<version>.raw on the stick"; return; }
@@ -137,11 +139,11 @@ install() {
   take_backup || return                       # no backup, no erase
   took
 
-  confirm "Your backup is on the stick. Erase the NAND and install Linux?" || return 0
+  confirm "Your backup is on the stick. Erase the NAND and install Linux?" || { echo "DONE. Nothing was erased."; return 0; }
 
-  step "erasing the NAND"
+  step "erasing"
   thea-install --bad $B wipe || { fail "erase"; return; }
-  step "writing Linux (about ten minutes)"
+  step "writing linux"
   thea-install --bad $B restore $S/$img || { fail "writing Linux"; return; }
 
   if [ -f $S/authorized_keys ]; then
@@ -165,12 +167,19 @@ install() {
   echo 1 > /sys/class/leds/thea1200:green:hdd/brightness 2>/dev/null
 }
 
-run() { { echo "trapdoor $V"; $1; } 2>&1 | tee -a $S/install.log /dev/ttyS0; sync; }
+# run <job> <what to call it> <warning>: everything it says goes to the log and the serial port, and the TV shows how far it is
+run() {
+  { echo "trapdoor $V"; $1; } 2>&1 | tee -a $S/install.log /dev/ttyS0 |
+    { thea-menu --progress --out /dev/tty1 --scene /scene.raw "$2" "$3"; cat > /dev/null; }   # whatever happens to the screen, the job runs on
+  sync
+}
+backing="Backing up your machine"; unchanged="Your machine is not changed. Do not unplug."
+restoring="Restoring your machine"; installing="Installing Linux"; keep="Do not unplug."
 
 if [ -f $S/BACKUP ]; then
-  run backup_only
+  run backup_only "$backing" "$unchanged"
 elif [ -f $S/ERASE ]; then
-  if [ -f $S/stock.raw ]; then run restore; else run install; fi
+  if [ -f $S/stock.raw ]; then run restore "$restoring" "$keep"; else run install "$installing" "$keep"; fi
 else
   while :; do
     # only what the stick can do is offered
@@ -187,10 +196,10 @@ else
     [ $n -ge 1 ] && [ $n -le $# ] || break
     eval "chosen=\${$n}"
     case $chosen in
-      "Back up"*) run backup_only ;;
-      "Restore your"*) IMG=$mine; run restore ;;
-      "Restore the"*) IMG=stock.raw; run restore ;;
-      Install*) LINUX=trapdoor-${chosen#Install Linux }.raw; run install ;;
+      "Back up"*) run backup_only "$backing" "$unchanged" ;;
+      "Restore your"*) IMG=$mine; run restore "$restoring" "$keep" ;;
+      "Restore the"*) IMG=stock.raw; run restore "$restoring" "$keep" ;;
+      Install*) LINUX=trapdoor-${chosen#Install Linux }.raw; run install "$installing" "$keep" ;;
       *) break ;;
     esac
     echo; echo "press Enter or a button for the menu"
