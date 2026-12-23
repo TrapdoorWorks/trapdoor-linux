@@ -1,7 +1,8 @@
 #!/bin/busybox sh
 # Installer ramdisk, started from a PC over FEL (installer/pc.py). It reads the folder "trapdoor" on a USB stick and reports
 # to the screen, the serial port and trapdoor/install.log. It only checks, unless that folder holds a file called ERASE:
-# then it ERASES THE WHOLE NAND (except the listed bad blocks) and installs what is in the folder.
+# then it ERASES THE WHOLE NAND (except the listed bad blocks) and installs what is in the folder. With a whole-chip
+# image in the folder (stock.raw) it restores that in place of installing.
 /bin/busybox --install -s /bin
 export PATH=/bin
 mount -t proc proc /proc
@@ -41,9 +42,35 @@ fail() { echo; echo "FAILED: $*"; echo "nothing more will be written. Run the in
 boot0_any() { ok=; for b in 0 2 4 6; do thea-install --bad $B raw $b $S/boot0-nand.raw && ok=1; done; [ -n "$ok" ]; }
 uboot_any() { ok=; for b in 480 496; do thea-install --bad $B raw $b $S/uboot-nand.raw && ok=1; done; [ -n "$ok" ]; }
 
-install() {
+find_bad() {
   B=/tmp/bad
   extra=; [ -f $S/bad-blocks.txt ] && extra="--bad $S/bad-blocks.txt"
+  step "finding the bad blocks"
+  thea-install $extra scan $B || { fail "the scan"; return 1; }
+  cat $B; cp $B $S/bad-blocks-found.txt
+}
+
+restore() {
+  step "checking the stick (a few minutes)"
+  (cd $S && grep ' stock.raw$' SHA256SUMS | sha256sum -c -) || { fail "stock.raw is damaged or has no checksum"; return; }
+  nand install=1 || { fail "the NAND driver did not start"; return; }
+  find_bad || return
+  thea-install --bad $B fits $S/stock.raw || { fail "the image"; return; }
+  if [ ! -f $S/ERASE ]; then
+    echo; echo "CHECK ONLY: the image is whole and fits this machine; nothing was written."
+    echo "To restore it, put an empty file called ERASE in the trapdoor folder and run the installer again."
+    return 0
+  fi
+  mv $S/ERASE $S/ERASE.used && sync || { fail "cannot write to the stick"; return; }
+  step "erasing the NAND"
+  thea-install --bad $B wipe || { fail "erase"; return; }
+  step "restoring (about half an hour)"
+  thea-install --bad $B restore $S/stock.raw || { fail "restore"; return; }
+  echo; echo "DONE. Remove the stick, unplug the power, plug it in again and press the power button."
+  echo 1 > /sys/class/leds/thea1200:green:hdd/brightness 2>/dev/null
+}
+
+install() {
   step "checking the stick"
   for f in boot0-nand.raw uboot-nand.raw boot.stream trapdoor-root.tar.gz SHA256SUMS; do
     [ -f $S/$f ] || { fail "$f is missing"; return; }
@@ -51,9 +78,7 @@ install() {
   (cd $S && sha256sum -c SHA256SUMS) || { fail "a file on the stick is damaged"; return; }
   [ -f $S/authorized_keys ] || echo "note: no authorized_keys, so nobody will be able to log in over the network"
   nand install=1 || { fail "the NAND driver did not start"; return; }
-  step "finding the bad blocks"
-  thea-install $extra scan $B || { fail "the scan"; return; }
-  cat $B; cp $B $S/bad-blocks-found.txt
+  find_bad || return
   thea-install --bad $B check $S/boot.stream || { fail "the startup image"; return; }
 
   if [ ! -f $S/ERASE ]; then
@@ -102,7 +127,8 @@ install() {
   echo 1 > /sys/class/leds/thea1200:green:hdd/brightness 2>/dev/null
 }
 
-install 2>&1 | tee -a $S/install.log /dev/ttyS0
+what=install; [ -f $S/stock.raw ] && what=restore
+$what 2>&1 | tee -a $S/install.log /dev/ttyS0
 sync
 umount /stick
 shells

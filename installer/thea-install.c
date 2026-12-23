@@ -7,8 +7,12 @@
  *   thea-install [options] wipe                    erase every block that is not listed as bad
  *   thea-install [options] raw <block> <image>     write a page image (boot0, U-Boot) at a block, and verify it
  *   thea-install [options] stream <boot.stream>    write the startup image from block 64, around bad blocks
+ *   thea-install [options] fits <chip image>       can this whole-chip image be restored here? writes nothing
+ *   thea-install [options] restore <chip image>    write it to the (wiped) chip, every block verified, boot0 last
  *   thea-install mkvol <ubi device> <name> <bytes>
  *
+ * A chip image is 4096 blocks of raw 2176-byte pages. Blocks that are all zeros in it (bad where it was taken) or all
+ * 0xFF are not written; its data can go only to the block it came from, so it is refused if that block is bad here.
  * --bad <file>    bad blocks: numbers, "#" starts a comment. They are never erased or written; blocks that fail here are
  *                 added to the file. Required by check, wipe, raw and stream; scan takes it as extra blocks.
  * A block that carries a bad mark (thea_mark.h) is never erased, listed or not.
@@ -39,6 +43,7 @@
 #define TRIES      2
 #define READS      24                            /* reads of one page before a difference counts */
 #define STRAY      8                             /* zero bits an erased page may show */
+#define WEAK       4                             /* bits a restored page may differ by: well within what the stock system corrects */
 
 static uint8_t bad[BLOCKS];
 static const char *bad_file, *chip;
@@ -237,6 +242,97 @@ static void wipe(void)
 	printf("erased %u blocks, left %u bad ones alone, %u failed\n", done, skipped, failed);
 }
 
+/* what a block of a chip image holds */
+enum { EMPTY, ZEROS, DATA };
+static int kind(const uint8_t *raw)
+{
+	unsigned i = 0, z = 0;
+	while (i < BLOCK_RAW && raw[i] == 0xff) i++;
+	if (i == BLOCK_RAW) return EMPTY;
+	while (z < BLOCK_RAW && !raw[z]) z++;
+	return z == BLOCK_RAW ? ZEROS : DATA;
+}
+
+static FILE *open_image(const char *file)
+{
+	FILE *f = fopen(file, "rb");
+	if (!f) die("cannot open the image");
+	if (fseeko(f, 0, SEEK_END) || ftello(f) != (off_t)BLOCKS * BLOCK_RAW || fseeko(f, 0, SEEK_SET)) die("not a whole-chip image of 2176-byte pages");
+	return f;
+}
+
+static void image_block(FILE *f, unsigned b, uint8_t *raw)
+{
+	if (fseeko(f, (off_t)b * BLOCK_RAW, SEEK_SET) || fread(raw, 1, BLOCK_RAW, f) != BLOCK_RAW) die("cannot read the image");
+}
+
+static void fits(FILE *f)
+{
+	static uint8_t raw[BLOCK_RAW];
+	static const unsigned pages[] = THEA_MARK_PAGES;
+	unsigned data = 0, wrong = 0;
+	for (unsigned b = 0; b < BLOCKS; b++) {
+		image_block(f, b, raw);
+		if (kind(raw) != DATA) continue;
+		data++;
+		if (bad[b]) { printf("block %u is bad on this machine and the image has data for it\n", b); wrong++; continue; }
+		/* data that reads as a bad mark could never be erased again */
+		for (unsigned i = 0; i < sizeof pages / sizeof *pages; i++)
+			if (thea_page_marked(raw + pages[i] * THEA_RAW176)) { printf("block %u of the image looks like a bad mark\n", b); wrong++; break; }
+	}
+	if (!data || !(fseeko(f, 0, SEEK_SET), image_block(f, 0, raw), kind(raw) == DATA)) die("the image has nothing in block 0");
+	if (wrong) die("this image cannot be restored on this machine");
+	printf("the image fits: %u blocks to write\n", data);
+}
+
+/* every page within "limit" bits of what was meant */
+static int close_to(unsigned b, const uint8_t *want, unsigned limit)
+{
+	static uint8_t got[THEA_RAW176];
+	for (unsigned p = 0; p < PPB; p++) {
+		int ok = 0;
+		for (int r = 0; r < READS && !ok; r++) {
+			unsigned d = 0;
+			if (read_page(b, p, got)) continue;
+			for (unsigned i = 0; i < THEA_RAW176; i++) d += __builtin_popcount(got[i] ^ want[p * THEA_RAW176 + i]);
+			ok = d <= limit;
+		}
+		if (!ok) return 0;
+	}
+	return 1;
+}
+
+static int restore_block(FILE *f, unsigned b)
+{
+	static uint8_t raw[BLOCK_RAW];
+	image_block(f, b, raw);
+	if (kind(raw) != DATA) return 0;                  /* the wipe left it erased */
+	if (marked(b)) { printf("block %u is marked bad: not written\n", b); return -1; }
+	/* blank pages of an erased block can show a stray bit: allow that much before writing again */
+	for (int t = 0; t < TRIES; t++) {
+		if (write_block(b, raw)) continue;
+		if (close_to(b, raw, 0)) return 0;
+		if (close_to(b, raw, WEAK)) { printf("block %u: written, with a weak bit the error correction covers\n", b); return 0; }
+	}
+	printf("block %u does not take the image's data\n", b);
+	return -1;
+}
+
+static void restore(FILE *f)
+{
+	unsigned failed = 0;
+	/* blocks 0..7 hold boot0 and go last, block 0 the very last: until then the machine falls back to FEL */
+	for (unsigned b = 8; b < BLOCKS; b++) {
+		if (!bad[b] && restore_block(f, b)) failed++;
+		if (b % 256 == 255) printf("restoring: %u of %u blocks\n", b + 1, BLOCKS);
+	}
+	if (failed) die("some blocks could not be written: boot0 was left out, so the machine still starts in FEL mode");
+	for (unsigned b = 8; b--; )
+		if (!bad[b] && restore_block(f, b)) failed++;
+	if (failed) die("a boot0 block could not be written");
+	printf("restored and verified\n");
+}
+
 /* the marks on the chip, plus the table an earlier install left (blocks that failed in use carry no mark) */
 static void scan(const char *out)
 {
@@ -305,14 +401,17 @@ int main(int argc, char **argv)
 		return 0;
 	}
 	if (!((!strcmp(cmd, "check") && n == 2) || (!strcmp(cmd, "wipe") && n == 1) ||
-	      (!strcmp(cmd, "raw") && n == 3) || (!strcmp(cmd, "stream") && n == 2)))
-		die("usage: thea-install [--bad <file>] [--chip <file>] scan|check|wipe|raw|stream|mkvol ...");
+	      (!strcmp(cmd, "raw") && n == 3) || (!strcmp(cmd, "stream") && n == 2) ||
+	      (!strcmp(cmd, "fits") && n == 2) || (!strcmp(cmd, "restore") && n == 2)))
+		die("usage: thea-install [--bad <file>] [--chip <file>] scan|check|wipe|raw|stream|fits|restore|mkvol ...");
 	load_bad();
 	thea_nand_init();
 	if (!strcmp(cmd, "check")) { load_stream(argv[i + 1]); return 0; }
 	if (!strcmp(cmd, "stream")) { size_t total = load_stream(argv[i + 1]); open_chip(); write_stream(total); return 0; }
+	if (!strcmp(cmd, "fits")) { fits(open_image(argv[i + 1])); return 0; }
 	open_chip();
 	if (!strcmp(cmd, "wipe")) wipe();
+	else if (!strcmp(cmd, "restore")) { FILE *f = open_image(argv[i + 1]); fits(f); restore(f); }
 	else write_raw(strtoul(argv[i + 1], NULL, 10), argv[i + 2]);
 	return 0;
 }

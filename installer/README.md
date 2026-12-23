@@ -11,6 +11,16 @@ stick, and the files the CI build packs as `system`.
    This only checks. The result is on the screen and in `trapdoor/install.log` on the stick.
 3. If it is in order, run step 1 again with `--erase` added, and step 2 again.
 
+## Restoring a whole-chip image
+
+If you have a full-page image of your machine (4096 blocks of 64 pages of 2176 bytes), the installer writes it back:
+
+    python installer/pc.py stick <system dir> <stick> --restore <image>
+
+Then step 2, and if the check is in order, the same again with `--erase`. Every block is read back. Blocks that are all
+zeros or all blank in the image are left erased; the image must not have data for a block that is bad on your machine.
+boot0 is written last. Once the stock system is back the machine no longer starts in FEL mode by itself.
+
 ## Bad blocks
 
 The installer finds them itself: the factory marks on the chip, and the table an earlier install left. It keeps a copy of
@@ -31,4 +41,4 @@ you can run the installer again.
 | `thea-install.c` | erases and writes the NAND |
 | `test.sh` | runs `thea-install` against a file that stands in for the chip |
 
-Still to come: a backup of the NAND and going back to stock.
+Still to come: taking the backup of the NAND.

@@ -394,7 +394,8 @@ static const struct file_operations dbg_raw_fops = {
 #if IS_ENABLED(CONFIG_MTD)
 /*
  * "update176": one write() of exactly one block (64 pages of 2176 bytes) at a block-aligned offset erases that block and
- * programs it; a buffer of all 0xFF only erases. Blocks outside the boot area are refused, and all of them unless the
+ * programs it (pages that are all 0xFF are left unprogrammed, so they can still be written later); a buffer of all 0xFF
+ * only erases. Blocks outside the boot area are refused, and all of them unless the
  * "update" parameter is on. The caller reads the block back through raw176.
  */
 static ssize_t dbg_update_write(struct file *f, const char __user *ubuf, size_t len, loff_t *pos)
@@ -416,7 +417,8 @@ static ssize_t dbg_update_write(struct file *f, const char __user *ubuf, size_t 
 	ret = thea_nfc_erase(n, block);
 	if (!ret && memchr_inv(buf, 0xff, len))
 		for (unsigned p = 0; p < THEA_PAGES_PER_BLOCK && !ret; p++)
-			ret = thea_nfc_program(n, block * THEA_PAGES_PER_BLOCK + p, buf + p * THEA_RAW176);
+			if (memchr_inv(buf + p * THEA_RAW176, 0xff, THEA_RAW176))
+				ret = thea_nfc_program(n, block * THEA_PAGES_PER_BLOCK + p, buf + p * THEA_RAW176);
 	kvfree(buf);
 	if (ret) return ret;
 	*pos += len;

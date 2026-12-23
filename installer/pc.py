@@ -4,6 +4,8 @@
   pc.py stick <system dir> <stick> [--key <public key>] [--bad <file>] [--erase]
       fill the folder "trapdoor" on a USB stick. Without --erase the installer only checks; with it, the installer
       ERASES THE WHOLE NAND of the machine the stick goes into.
+  pc.py stick <system dir> <stick> --restore <image> [--bad <file>] [--erase]
+      the same, to write a whole-chip image (4096 blocks of 2176-byte pages) back in place of installing.
   pc.py boot <system dir> [--fel <sunxi-fel>]
       start the installer on a machine that is in FEL mode. Writes nothing itself.
 
@@ -24,9 +26,16 @@ def stick(a):
     os.makedirs(out, exist_ok=True)
     # an ERASE left over from an earlier run must not survive a run without --erase
     if os.path.exists(os.path.join(out, 'ERASE')): os.remove(os.path.join(out, 'ERASE'))
+    stock = os.path.join(out, 'stock.raw')
+    if a.restore:
+        if os.path.getsize(a.restore) != 4096 * 64 * 2176: sys.exit('%s is not a whole-chip image of 2176-byte pages' % a.restore)
+        todo = [(a.restore, stock)]
+    else:
+        if os.path.exists(stock): os.remove(stock)          # its presence is what makes the installer restore
+        todo = [(os.path.join(a.system, n), os.path.join(out, n)) for n in FILES]
     sums = ''
-    for n in FILES:
-        src, dst = os.path.join(a.system, n), os.path.join(out, n)
+    for src, dst in todo:
+        n = os.path.basename(dst)
         shutil.copyfile(src, dst)
         h = sha256(src)
         if sha256(dst) != h: sys.exit('%s did not copy correctly' % n)
@@ -35,12 +44,12 @@ def stick(a):
     extra = os.path.join(out, 'bad-blocks.txt')
     if a.bad: shutil.copyfile(a.bad, extra)
     elif os.path.exists(extra): os.remove(extra)          # it may be another machine's
-    if a.key:
+    if a.key and not a.restore:
         with open(a.key, 'rb') as f: key = f.read()
         if b'PRIVATE KEY' in key: sys.exit('%s is a private key: give the public one (.pub)' % a.key)
         with open(os.path.join(out, 'authorized_keys'), 'wb') as f: f.write(key.replace(b'\r\n', b'\n'))
     if a.erase: open(os.path.join(out, 'ERASE'), 'w').close()
-    print('%s is ready. The installer will %s.' % (out, 'ERASE THE NAND AND INSTALL' if a.erase else 'only check'))
+    print('%s is ready. The installer will %s.' % (out, ('ERASE THE NAND AND RESTORE THE IMAGE' if a.restore else 'ERASE THE NAND AND INSTALL') if a.erase else 'only check'))
 
 def boot(a):
     paths = [os.path.join(a.system, n) for n in ('u-boot-fel.bin', 'Image', 'installer.cpio.xz', 'thea1200.dtb')]
@@ -60,7 +69,7 @@ def main():
     s = p.add_subparsers(dest='command', required=True)
     c = s.add_parser('stick'); c.set_defaults(run=stick)
     c.add_argument('system'); c.add_argument('stick'); c.add_argument('--bad')
-    c.add_argument('--key'); c.add_argument('--erase', action='store_true')
+    c.add_argument('--key'); c.add_argument('--erase', action='store_true'); c.add_argument('--restore')
     c = s.add_parser('boot'); c.set_defaults(run=boot)
     c.add_argument('system'); c.add_argument('--fel', default='sunxi-fel')
     a = p.parse_args()
