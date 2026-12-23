@@ -1,7 +1,8 @@
 # Installer
 
-**Not yet run on a machine.** It erases the whole NAND. There is no backup step and no way back to the stock system from
-here: keep your own copy first if you want one.
+**It erases the whole NAND.** Restoring a whole-chip image and the check-only run have been done on one machine.
+**Installing Linux has not been run yet.** There is no backup step: without your own full-page image there is no way back
+to the stock system.
 
 You need a PC with Python and `sunxi-fel` (from sunxi-tools), a USB cable to the machine's OTG port, a FAT32 or exFAT USB
 stick, and the files the CI build packs as `system`.
@@ -20,6 +21,9 @@ If you have a full-page image of your machine (4096 blocks of 64 pages of 2176 b
 Then step 2, and if the check is in order, the same again with `--erase`. Every block is read back. Blocks that are all
 zeros or all blank in the image are left erased; the image must not have data for a block that is bad on your machine.
 boot0 is written last. Once the stock system is back the machine no longer starts in FEL mode by itself.
+
+On the machine it was tried on (stock 1.0.5, five bad blocks) the erase and restore took about ten minutes and the
+stock system then started. A serial adapter left connected kept it from starting; disconnect it first.
 
 ## Bad blocks
 
