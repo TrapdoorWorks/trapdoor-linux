@@ -17,6 +17,10 @@ This is an independent project. It is not made or endorsed by the maker of the T
 | `installer/` | backup, install and restore, run from a PC |
 | `docs/` | user and developer documentation |
 
+## Building
+
+`.github/workflows/build.yml` builds the boot chain, kernel, root file system and startup ramdisk on every push, and keeps the results with the run for 14 days. Each folder's README says how to run its part yourself.
+
 ## What is never in this repository
 
 Kickstart ROMs, stock firmware, NAND dumps and other people's artwork. You supply your own Kickstart ROMs.

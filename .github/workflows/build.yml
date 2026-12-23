@@ -1,0 +1,124 @@
+# Builds everything that goes on the machine, on GitHub's ARM runners, in a Debian 13 container: the boot chain, the kernel,
+# the finished root file system and the startup ramdisk. It writes to no machine, and cannot test that anything boots.
+name: build
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md', 'LICENSE']
+  pull_request:
+    paths-ignore: ['**.md', 'LICENSE']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  boot:
+    name: boot chain
+    runs-on: ubuntu-24.04-arm
+    container: debian:trixie
+    steps:
+      - name: Install build tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates git gcc g++ libc6-dev make patch flex bison bc swig \
+            python3 python3-dev python3-setuptools python3-pyelftools libssl-dev libgnutls28-dev uuid-dev
+      - uses: actions/checkout@v7
+      - name: Build BL31, U-Boot and boot0
+        run: bash boot/build.sh work
+      - name: Checksums
+        run: cd work/boot/out && sha256sum * > SHA256SUMS && cat SHA256SUMS
+      - uses: actions/upload-artifact@v7
+        with:
+          name: boot
+          path: work/boot/out/
+          if-no-files-found: error
+          retention-days: 14
+
+  system:
+    name: kernel, root and ramdisk
+    runs-on: ubuntu-24.04-arm
+    container:
+      image: debian:trixie
+      # debootstrap needs its own user namespace, and the second stage mounts /proc and /dev in the new tree
+      options: --privileged
+    steps:
+      - name: Install build tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates git curl gcc libc6-dev make patch flex bison bc \
+            python3 libssl-dev libelf-dev kmod xz-utils gpgv debian-archive-keyring
+      - uses: actions/checkout@v7
+
+      - name: Build the kernel
+        run: |
+          mkdir -p logs
+          bash kernel/build.sh work 2>&1 | tee logs/kernel.log
+          # config.sh only reports options that did not survive; here that is an error
+          grep -q 'checks failed: 0' logs/kernel.log
+
+      - name: Build the root file system, first stage
+        run: bash rootfs/build.sh work/root work/kernel/out work/first-stage.tar.gz 2>&1 | tee logs/first-stage.log
+
+      - name: Run the second stage
+        run: |
+          T=$PWD/work/finished
+          mkdir -p "$T"
+          tar -C "$T" --numeric-owner -xzf work/first-stage.tar.gz
+          trap 'umount -R "$T/dev" "$T/proc" 2>/dev/null || true' EXIT
+          mount -t proc proc "$T/proc"
+          mount --rbind /dev "$T/dev"
+          mount --make-rslave "$T/dev"
+          cp /etc/resolv.conf "$T/etc/resolv.conf"
+          # no services may start on the build machine
+          printf '#!/bin/sh\nexit 101\n' > "$T/usr/sbin/policy-rc.d"
+          chmod 755 "$T/usr/sbin/policy-rc.d"
+          chroot "$T" /bin/sh /finish.sh 2>&1 | tee logs/finish.log
+          rm "$T/usr/sbin/policy-rc.d"
+          # what a usable tree must have
+          chroot "$T" dpkg-query -W amiberry sudo dropbear-bin
+          if chroot "$T" sh -c 'ldd "$(command -v amiberry)"' | grep 'not found'; then exit 1; fi
+
+      - name: Build the startup ramdisk
+        run: |
+          mkdir -p out
+          python3 boot/ramdisk/build.py work/kernel/out/modroot work/finished/usr/bin/busybox \
+            work/kernel/out/thea_nand_blk.ko out/initramfs.cpio.xz
+
+      - name: Pack the results
+        run: |
+          cp work/kernel/out/{Image,thea1200.dtb,thea_nand_blk.ko} out/
+          tar -C work/finished --numeric-owner --exclude='./dev/*' --exclude='./proc/*' -czf out/trapdoor-root.tar.gz .
+          (cd out && sha256sum * > SHA256SUMS && cat SHA256SUMS)
+          {
+            echo "| | size |"
+            echo "|---|---|"
+            echo "| root tree, unpacked | $(du -sh work/finished | cut -f1) |"
+            for f in out/trapdoor-root.tar.gz out/Image out/initramfs.cpio.xz out/thea1200.dtb; do
+              echo "| ${f#out/} | $(du -h "$f" | cut -f1) |"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: system
+          path: out/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: logs
+          path: logs/
+          if-no-files-found: ignore
+          retention-days: 14
