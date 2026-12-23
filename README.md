@@ -19,7 +19,7 @@ This is an independent project. It is not made or endorsed by the maker of the T
 
 ## Building
 
-`.github/workflows/build.yml` builds the boot chain, kernel, root file system and startup ramdisk on every push, and keeps the results with the run for 14 days. Each folder's README says how to run its part yourself.
+`.github/workflows/build.yml` builds the boot chain, kernel, root file system and startup ramdisk on every push, and keeps the results with the run for 14 days. The kernel and boot chain are rebuilt only when their sources change. Each folder's README says how to run its part yourself.
 
 ## What is never in this repository
 

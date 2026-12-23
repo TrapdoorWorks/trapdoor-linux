@@ -22,5 +22,6 @@ mkdir -p /usr/local/share/consolefonts
 gzip -dc /usr/share/consolefonts/Uni2-Terminus32x16.psf.gz > /usr/local/share/consolefonts/ter16x32.psf
 rm -rf /var/cache/apt/archives/*.deb /var/lib/apt/lists/* /debootstrap
 rm -f /etc/ssh/ssh_host_* /etc/dropbear/*_host_key /etc/resolv.conf     # host keys are made on each machine
+[ "${THEA_TRIM:-1}" = 0 ] || /bin/sh /trim.sh
 rm -f /finish.sh
 echo "finish: done"

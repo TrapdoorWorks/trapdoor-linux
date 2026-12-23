@@ -70,6 +70,7 @@ ours() {
   echo "trapdoor-linux root, built $(date -u +%F)" > "$R/etc/thea-root"
   printf '127.0.0.1 localhost\n127.0.1.1 thea1200\n::1 localhost\n' > "$R/etc/hosts"
   install -m 755 "$here/finish.sh" "$R/finish.sh"
+  install -m 755 "$here/trim.sh" "$R/trim.sh"
 }
 
 [ -n "${ONLY_OURS:-}" ] || first_stage
