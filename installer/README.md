@@ -7,9 +7,13 @@ You need a PC with Python and `sunxi-fel` (from sunxi-tools), a USB cable to the
 stick, and the files the CI build packs as `system`.
 
 1. `python installer/pc.py stick <system dir> <stick> --key id.pub`
-2. Put the stick in the machine, put it in FEL mode, then `python installer/pc.py boot <system dir>`.
-   This only checks. The result is on the screen and in `trapdoor/install.log` on the stick.
-3. If it is in order, run step 1 again with `--erase` added, and step 2 again.
+2. Connect a screen, put the stick in the machine, put it in FEL mode, then `python installer/pc.py boot <system dir>`.
+3. Choose from the menu on the screen with the mouse, the gamepad or a keyboard. Nothing is erased until a button has
+   been held down on "Yes" for three seconds. Reports go to the screen and to `trapdoor/install.log` on the stick.
+
+**The menu has been tested on a PC only**, not yet on a machine.
+
+To work without the menu (over a serial adapter), add `--erase` in step 1: the stick then holds the go-ahead in advance.
 
 ## The backup
 
@@ -29,13 +33,13 @@ If you have a full-page image of your machine (4096 blocks of 64 pages of 2176 b
 
     python installer/pc.py stick <system dir> <stick> --restore <image>
 
-Then step 2, and if the check is in order, the same again with `--erase`. Every block is read back. Blocks that are all
+Then step 2, and "Restore from the stick". Every block is read back. Blocks that are all
 zeros or all blank in the image are left erased.
 
 If a block is bad on the machine now but the image has data for it, that data moves to a spare pair of blocks: the stock
 system finds it by the tags on its pages. Boot0 and the boot package sit at fixed places and exist in several copies, so
 there a copy on a bad block is left out. Tried on one machine with 21 pairs moved, 12 of them holding the start of the
-boot partition: the stock system started. Another machine's image has only been fitted on a PC.
+boot partition: the stock system started. So did another machine's full image, restored with one pair moved.
 boot0 is written last. Once the stock system is back the machine no longer starts in FEL mode by itself.
 
 On the machine it was tried on (stock 1.0.5, five bad blocks) the erase and restore took about ten minutes and the
@@ -59,6 +63,7 @@ you can run the installer again.
 | `pc.py` | fills the stick and starts the installer over FEL |
 | `init` | the installer ramdisk's script |
 | `thea-install.c` | erases and writes the NAND |
+| `thea-menu.c` | the menu on the screen |
 | `test.sh` | runs `thea-install` against a file that stands in for the chip |
 
 Still to come: one guided program on the PC.

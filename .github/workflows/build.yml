@@ -218,9 +218,10 @@ jobs:
       - name: Build the installer ramdisk
         run: |
           gcc -O2 -Wall -Werror -static -Ikernel/nand/ftl -o out/thea-install installer/thea-install.c kernel/nand/ftl/thea_nand.c
+          gcc -O2 -Wall -Werror -static -o out/thea-menu installer/thea-menu.c
           python3 boot/ramdisk/build.py work/kernel/modroot /usr/bin/busybox work/kernel/thea_nand_blk.ko out/installer.cpio.xz \
-            --installer installer/init out/thea-install
-          rm out/thea-install
+            --installer installer/init out/thea-install out/thea-menu
+          rm out/thea-install out/thea-menu
       - uses: actions/upload-artifact@v7
         with:
           name: ramdisk

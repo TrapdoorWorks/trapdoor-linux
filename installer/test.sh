@@ -131,4 +131,39 @@ dd if=/dev/zero of="$W/chip" bs=$B seek=1536 count=1 conv=notrunc status=none
 run restore "$W/backup"
 cmp "$W/chip" "$W/want" || fail "restoring the backup did not give the chip back"
 rm -f "$W/chip" "$W/want" "$W/backup"
+
+# the menu, fed input events through a pipe
+gcc -O2 -Wall -Werror -o "$W/thea-menu" "$HERE/thea-menu.c"
+cat > "$W/feed.py" <<'PY'
+import struct, sys, time
+codes = {'up': (1, 103), 'down': (1, 108), 'enter': (1, 28), 'pad': (1, 0x120)}
+with open(sys.argv[1], 'wb', buffering=0) as f:
+    def ev(kind, code, value): f.write(struct.pack('llHHi', 0, 0, kind, code, value))
+    for word in sys.argv[2:]:
+        name, _, how = word.partition(':')
+        if name == 'wait': time.sleep(float(how))
+        elif name == 'stick': ev(3, 1, int(how))
+        else:
+            if how != 'release': ev(*codes[name], 1)
+            if how != 'press': ev(*codes[name], 0)
+        time.sleep(0.05)
+    time.sleep(1)
+PY
+menu() { # <expected> <feed...>
+  local want=$1 got=0; shift
+  rm -f "$W/events"; mkfifo "$W/events"
+  python3 -I "$W/feed.py" "$W/events" "$@" 2>/dev/null &
+  timeout 20 "$W/thea-menu" --dev "$W/events" --out /dev/null --hold 3 title one two three || got=$?
+  wait || true
+  [ $got = "$want" ] || fail "menu: $* chose $got, not $want"
+}
+menu 1 enter
+menu 2 down enter
+menu 2 stick:255 stick:128 enter                      # the pad's stick
+menu 2 up up pad                                      # wraps round; a pad button chooses
+menu 1 down down enter up up enter                    # a tap on the hold item does nothing
+menu 3 up enter:press wait:3.5 enter:release          # held: taken
+menu 1 up enter:press wait:1 enter:release down enter # let go early: not taken
+menu 1 enter:release down up enter                    # a button still down from before counts for nothing
+rm -f "$W/events" "$W/feed.py" "$W/thea-menu"
 echo "all tests passed"

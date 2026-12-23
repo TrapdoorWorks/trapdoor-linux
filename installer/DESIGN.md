@@ -78,8 +78,25 @@ A short result file in plain words is written to the stick, apart from the detai
 - Where the backup should live by default, given its size (about 570 MB).
 - Backups hold the stock software of that one machine. The program should say it is theirs and not for sharing.
 
+## The menu, and the owner's own files
+
+The installer's menu is on the machine's own screen (`thea-menu`): back up, restore, install, finished. It is driven by the
+mouse or gamepad the machine comes with, or a keyboard, and anything that erases needs a button held down. Written and
+tested on a PC; not yet tried on a machine.
+
+Still to add:
+
+- **Copy this machine's files to the stick** (Kickstart ROMs, the system and work disk images in `resources.bod`): offered
+  after a backup, and from the menu for any backup file. Into a folder of their own. A failure leaves the backup good.
+- **After installing Linux, offer to put those files into Amiberry**, with a configuration that uses them.
+- A progress bar and the time left.
+
+These files are only ever copied from an owner's machine to the owner's stick. They never go into this repository, its
+builds or anything handed out.
+
 ## Order of work
 
-1. Lights and the result file.
-2. The guided program.
-3. Pictures and a written guide.
+1. Try the menu on a machine.
+2. Copying the owner's files, and putting them into Amiberry.
+3. Lights and the result file.
+4. Pictures and a written guide.

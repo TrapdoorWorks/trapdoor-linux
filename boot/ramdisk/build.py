@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Pack the startup ramdisk.   usage: build.py <modules root> <static arm64 busybox> <thea_nand_blk.ko> <out initramfs.cpio.xz>
 
-With "--installer <init> <thea-install>" added, pack the installer's ramdisk in place of it.
+With "--installer <init> <thea-install> <thea-menu>" added, pack the installer's ramdisk in place of it.
 
 <modules root> is what "make modules_install" wrote (kernel/build.sh leaves it in out/modroot). Only the modules in WANT and
 what they depend on go in. Needs depmod.
@@ -14,7 +14,7 @@ thea_nand_blk ubi ubifs lzo lzo-rle vfat nls_cp437 nls_ascii nls_utf8""".split()
 
 def name(p): return os.path.basename(p)[:-3].replace('-', '_')
 
-def main(modroot, busybox, nandko, out, init_file=None, tool=None):
+def main(modroot, busybox, nandko, out, init_file=None, tool=None, menu=None):
     rel, = os.listdir(os.path.join(modroot, 'lib/modules'))
     src = os.path.join(modroot, 'lib/modules', rel)
     with tempfile.TemporaryDirectory() as t:
@@ -30,7 +30,7 @@ def main(modroot, busybox, nandko, out, init_file=None, tool=None):
             if m in deps and m not in need:
                 need.append(m)
                 for d in deps[m][1]: add(d)
-        for m in WANT + (['exfat', 'nvmem_sunxi_sid'] if tool else []):
+        for m in WANT + (['exfat', 'nvmem_sunxi_sid', 'evdev'] if tool else []):
             add(m.replace('-', '_'))       # not in modules.dep: built into the kernel, or not built
         if 'thea_nand_blk' not in need: sys.exit('thea_nand_blk is missing')
         root = os.path.join(t, 'rd')
@@ -43,7 +43,11 @@ def main(modroot, busybox, nandko, out, init_file=None, tool=None):
             if os.path.exists(os.path.join(dst, f)): shutil.copy(os.path.join(dst, f), md)
         subprocess.check_call(['depmod', '-b', root, rel])
         shutil.copy(busybox, root + '/bin/busybox'); os.chmod(root + '/bin/busybox', 0o755)
-        if tool: shutil.copy(tool, root + '/bin/thea-install'); os.chmod(root + '/bin/thea-install', 0o755)
+        for src_path, name_in in ((tool, 'thea-install'), (menu, 'thea-menu')):
+            if src_path: shutil.copy(src_path, root + '/bin/' + name_in); os.chmod(root + '/bin/' + name_in, 0o755)
+        if menu:    # the picture behind the menu, kept beside the menu's source
+            packed = os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../installer/scene.raw.xz')
+            open(root + '/scene.raw', 'wb').write(lzma.decompress(open(packed, 'rb').read()))
         init = open(init_file or os.path.join(os.path.dirname(os.path.abspath(__file__)), 'init'), 'rb').read()
         open(root + '/init', 'wb').write(init.replace(b'@@BUILT@@', b'%d' % time.time())); os.chmod(root + '/init', 0o755)
         raw = cpio(root)
@@ -70,6 +74,6 @@ def cpio(root):
 
 if __name__ == '__main__':
     a = sys.argv[1:]
-    if len(a) == 7 and a[4] == '--installer': main(*a[:4], *a[5:])
+    if len(a) == 8 and a[4] == '--installer': main(*a[:4], *a[5:])
     elif len(a) == 4: main(*a)
     else: sys.exit(__doc__)

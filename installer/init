@@ -1,9 +1,10 @@
 #!/bin/busybox sh
-# Installer ramdisk, started from a PC over FEL (installer/pc.py). It reads the folder "trapdoor" on a USB stick and reports
-# to the screen, the serial port and trapdoor/install.log. It only checks, unless that folder holds a file called ERASE:
-# then it ERASES THE WHOLE NAND (except the listed bad blocks) and installs what is in the folder. With a whole-chip
-# image in the folder (stock.raw) it restores that in place of installing. Before an install erases anything, the whole
-# NAND is backed up to the stick; with a file called BACKUP in the folder, that is all it does.
+# Installer ramdisk, started from a PC over FEL (installer/pc.py). It reads the folder "trapdoor" on a USB stick and shows
+# a menu on the TV (thea-menu): back up the NAND to the stick, restore a whole-chip image (stock.raw) from it, or install
+# Linux. Reports go to the screen, the serial port and trapdoor/install.log. Nothing is erased before a button has been
+# held down to say so. Before an install erases anything, the whole NAND is backed up to the stick.
+# Without the menu, for working over the serial port: a file called ERASE in the folder says yes in advance (restore if
+# there is a stock.raw, otherwise install), and one called BACKUP makes a backup and stops.
 /bin/busybox --install -s /bin
 export PATH=/bin
 mount -t proc proc /proc
@@ -15,7 +16,7 @@ exec </dev/null >/dev/tty1 2>&1
 echo 4 > /proc/sys/kernel/printk
 
 for m in leds-gpio display-connector sun8i_tcon_top sun8i-mixer sun4i-tcon sun8i-drm-hdmi sun4i-drm fixed phy_sun4i_usb phy_sun50i_usb3 \
-         nvmem_sunxi_sid sunxi musb_hdrc xhci_plat_hcd dwc3 ehci_platform ohci_platform usb_storage uas sd_mod vfat exfat nls_cp437 nls_ascii nls_utf8; do
+         nvmem_sunxi_sid evdev sunxi musb_hdrc xhci_plat_hcd dwc3 ehci_platform ohci_platform usb_storage uas sd_mod vfat exfat nls_cp437 nls_ascii nls_utf8; do
   modprobe $m 2>/dev/null
 done
 
@@ -54,6 +55,19 @@ find_bad() {
   cp $B $S/bad-blocks-found.txt
 }
 
+# May the NAND be erased? Yes if a file on the stick said so in advance (one request, one erase), or if whoever is in
+# front of the TV holds a button down on "yes".
+confirm() {
+  if [ -f $S/ERASE ]; then
+    mv $S/ERASE $S/ERASE.used && sync || { fail "cannot write to the stick"; return 1; }
+    return 0
+  fi
+  thea-menu --out /dev/tty1 --scene /scene.raw --hold 2 "$1" "No, go back" "Yes, erase the NAND"
+  [ $? -eq 2 ] && return 0
+  echo; echo "Nothing was written."
+  return 1
+}
+
 # This machine's backup on the stick, made now if there is none. Named after the SoC's serial number, so that a stick used
 # on two machines keeps them apart. An existing backup is checked and kept, never replaced.
 take_backup() {
@@ -77,7 +91,7 @@ backup_only() {
   find_bad || return
   take_backup || return
   took
-  echo; echo "DONE. Nothing on the NAND was changed. Remove the stick and unplug the power."
+  echo; echo "DONE. Nothing on the NAND was changed."
   echo 1 > /sys/class/leds/thea1200:green:hdd/brightness 2>/dev/null
 }
 
@@ -88,12 +102,7 @@ restore() {
   find_bad || return
   thea-install --bad $B fits $S/stock.raw || { fail "the image"; return; }
   took
-  if [ ! -f $S/ERASE ]; then
-    echo; echo "CHECK ONLY: the image is whole and fits this machine; nothing was written."
-    echo "To restore it, put an empty file called ERASE in the trapdoor folder and run the installer again."
-    return 0
-  fi
-  mv $S/ERASE $S/ERASE.used && sync || { fail "cannot write to the stick"; return; }
+  confirm "The image is whole and fits this machine. Erase the NAND and restore it?" || return 0
   step "erasing the NAND"
   thea-install --bad $B wipe || { fail "erase"; return; }
   step "restoring (about ten minutes)"
@@ -116,13 +125,7 @@ install() {
   take_backup || return                       # no backup, no erase
   took
 
-  if [ ! -f $S/ERASE ]; then
-    echo; echo "CHECK ONLY: everything is in order and nothing was written."
-    echo "To install, put an empty file called ERASE in the trapdoor folder and run the installer again."
-    return 0
-  fi
-  # one request, one erase
-  mv $S/ERASE $S/ERASE.used && sync || { fail "cannot write to the stick"; return; }
+  confirm "Your backup is on the stick. Erase the NAND and install Linux?" || return 0
 
   step "erasing the NAND"
   thea-install --bad $B wipe || { fail "erase"; return; }
@@ -163,8 +166,34 @@ install() {
   echo 1 > /sys/class/leds/thea1200:green:hdd/brightness 2>/dev/null
 }
 
-what=install; [ -f $S/stock.raw ] && what=restore; [ -f $S/BACKUP ] && what=backup_only
-$what 2>&1 | tee -a $S/install.log /dev/ttyS0
+run() { $1 2>&1 | tee -a $S/install.log /dev/ttyS0; sync; }
+
+if [ -f $S/BACKUP ]; then
+  run backup_only
+elif [ -f $S/ERASE ]; then
+  if [ -f $S/stock.raw ]; then run restore; else run install; fi
+else
+  while :; do
+    # only what the stick can do is offered
+    set -- "Back up this machine"
+    [ -f $S/stock.raw ] && set -- "$@" "Restore from the stick"
+    [ -f $S/trapdoor-root.tar.gz ] && set -- "$@" "Install Linux"
+    set -- "$@" "Finished"
+    thea-menu --out /dev/tty1 --scene /scene.raw "What would you like to do?" "$@"
+    n=$?
+    [ $n -ge 1 ] && [ $n -le $# ] || break
+    eval "chosen=\${$n}"
+    case $chosen in
+      "Back up"*) run backup_only ;;
+      Restore*) run restore ;;
+      Install*) run install ;;
+      *) break ;;
+    esac
+    echo; echo "press Enter or a button for the menu"
+    thea-menu --out /dev/null "" "continue"
+  done
+  echo; echo "Finished. Remove the stick and unplug the power."
+fi
 sync
 umount /stick
 shells

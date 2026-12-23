@@ -2,12 +2,12 @@
 """The PC's part of an install.
 
   pc.py stick <system dir> <stick> [--key <public key>] [--bad <file>] [--erase]
-      fill the folder "trapdoor" on a USB stick. Without --erase the installer only checks; with it, the installer
-      ERASES THE WHOLE NAND of the machine the stick goes into.
+      fill the folder "trapdoor" on a USB stick. The installer shows a menu on the machine's screen and erases nothing
+      without a button held down to say so. With --erase it skips the menu and ERASES THE WHOLE NAND straight away.
   pc.py stick <system dir> <stick> --restore <image> [--bad <file>] [--erase]
       the same, to write a whole-chip image (4096 blocks of 2176-byte pages) back in place of installing.
   pc.py stick <system dir> <stick> --backup
-      only save the machine's NAND to the stick. An install does that by itself before it erases.
+      only save the machine's NAND to the stick, without the menu. An install does that by itself before it erases.
   pc.py boot <system dir> [--fel <sunxi-fel>]
       start the installer on a machine that is in FEL mode. Writes nothing itself.
 
