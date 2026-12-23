@@ -10,7 +10,7 @@ THE DOWNLOADS
                 windows\   to start from a Windows PC
                 linux\     to start from a Linux PC or a Mac
                 boot\      what both of them send to the machine
-  ...-stick   ONLY to install Linux. Unzip it onto the USB stick: it holds trapdoor\ with trapdoor-<version>.raw.
+  ...-install ONLY to install Linux. Unzip it onto the USB stick: it holds trapdoor\ with trapdoor-<version>.raw.
   ...-update  ONLY to update a machine that already runs Trapdoor. Unzip it onto the USB stick in the same way.
 
 ONCE, ON A WINDOWS PC
@@ -42,7 +42,7 @@ IF YOU PLAN ON RESTORING
 
 IF YOU PLAN ON INSTALLING LINUX
   It ERASES the machine.
-  On the stick: the stick download unzipped (trapdoor\ with trapdoor-<version>.raw), and another 600 MB free for the
+  On the stick: the install download unzipped (trapdoor\ with trapdoor-<version>.raw), and another 600 MB free for the
   backup.
   1. For login over the network, put your SSH public key in trapdoor\ as authorized_keys.
   2. Start the installer and choose "Install Linux". It backs the machine up first if the stick has no backup of it,

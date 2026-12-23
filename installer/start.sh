@@ -21,7 +21,7 @@ RESTORE        ERASES the machine, then puts your backup back.
   Only the backup made on this machine is offered.
 
 INSTALL LINUX  ERASES the machine. Not yet tried on a real machine.
-  On the stick:  the stick download unzipped, and another 600 MB free.
+  On the stick:  the install download unzipped, and another 600 MB free.
   It backs the machine up first if the stick has no backup of it.
 
 THEN:

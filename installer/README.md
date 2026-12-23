@@ -3,7 +3,7 @@
 **It erases the whole NAND.** The backup, restoring a whole-chip image and the check-only run have been done on one
 machine. **Installing Linux has not been run yet.**
 
-Download `trapdoor-<version>-pc` and `trapdoor-<version>-stick` from a release or a build. The first holds `START-HERE.txt`, the steps for an owner:
+Download `trapdoor-<version>-pc` and `trapdoor-<version>-install` (or `-update`) from a release or a build. The first holds `START-HERE.txt`, the steps for an owner:
 `windows` (`start.cmd`, `sunxi-fel.exe`, the driver tool), `linux` (`start.sh`, `sunxi-fel`) and `boot` (what either one
 sends) stay together on the PC. The second holds the `trapdoor` folder for an exFAT or FAT32 USB stick.
 

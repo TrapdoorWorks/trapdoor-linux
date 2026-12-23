@@ -12,7 +12,7 @@ echo   On the stick:  your backup-....raw and .sha256 files in the trapdoor fold
 echo   Only the backup made on this machine is offered.
 echo.
 echo INSTALL LINUX  ERASES the machine. Not yet tried on a real machine.
-echo   On the stick:  the stick download unzipped, and another 600 MB free.
+echo   On the stick:  the install download unzipped, and another 600 MB free.
 echo   It backs the machine up first if the stick has no backup of it.
 echo.
 echo THEN:
