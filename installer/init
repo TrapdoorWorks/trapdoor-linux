@@ -185,6 +185,111 @@ restore() {
   echo 1 > /sys/class/leds/thea1200:green:hdd/brightness 2>/dev/null
 }
 
+# The file system on the NAND, on /rw. The raw driver must be out: this one keeps the bad blocks in its table on the chip.
+attach_data() {
+  list=$(grep -o "^[0-9]*" $B | tr '\n' , | sed 's/,$//')
+  rmmod thea_nand_blk 2>/dev/null
+  nand mtd=1 write=1 ${list:+bad=$list} || { fail "the NAND driver did not restart"; return 1; }
+  modprobe lzo; modprobe lzo-rle 2>/dev/null
+  modprobe ubi mtd=thea_data,0,40 && modprobe ubifs || { fail "UBI"; return 1; }
+  mount -t ubifs -o noatime ubi0:data /rw || { fail "there is no Trapdoor file system on this machine"; return 1; }
+}
+detach_data() {
+  sync
+  umount /rw || { fail "unmount"; return 1; }
+  rmmod ubifs; rmmod ubi
+}
+add_keys() {   # <root>: the stick's authorized_keys, for root and for guru
+  [ -f $S/authorized_keys ] || return 0
+  mkdir -p $1/root/.ssh && cp $S/authorized_keys $1/root/.ssh/ && chmod 700 $1/root/.ssh && chmod 600 $1/root/.ssh/authorized_keys
+  line=$(grep '^guru:' $1/etc/passwd) && {
+    h=$1/home/guru/.ssh; mkdir -p $h && cp $S/authorized_keys $h/ && chmod 700 $h && chmod 600 $h/authorized_keys
+    chown -R $(echo "$line" | cut -d: -f3):$(echo "$line" | cut -d: -f4) $h; }
+}
+
+# Updating: the new system goes beside the one that is there, sharing what has not changed, and the old one stays as the
+# way back. Users, passwords, keys and the files under /home and /root come across. Programs added with apt do not.
+carry_over() {   # <old root> <new root>
+  for f in passwd group shadow gshadow; do   # the old accounts, and any new one the new system brings
+    [ -f $1/etc/$f ] || continue
+    awk -F: 'NR == FNR { seen[$1] = 1; print; next } !($1 in seen)' $1/etc/$f $2/etc/$f > /tmp/$f && cat /tmp/$f > $2/etc/$f || return 1
+  done
+  for f in etc/hostname etc/timezone etc/localtime etc/sudoers.d etc/dropbear etc/ssh/ssh_host_* var/lib/thea; do
+    for o in $1/$f; do
+      [ -e "$o" ] || [ -L "$o" ] || continue
+      n=$2/${o#$1/}
+      rm -rf "$n" && mkdir -p "${n%/*}" && cp -a "$o" "$n" || return 1
+    done
+  done
+  # your own files are not copied but shared, so that they take no room twice
+  for f in home root; do
+    [ -d $1/$f ] || continue
+    rm -rf $2/$f.new && mv $2/$f $2/$f.new && cp -al $1/$f $2/$f || return 1
+    # and whatever the new system brings there that you do not have yet
+    (cd $2/$f.new && find . ! -type d) | while read -r n; do
+      [ -e "$2/$f/$n" ] || [ -L "$2/$f/$n" ] || { mkdir -p "$2/$f/${n%/*}" && cp -a "$2/$f.new/$n" "$2/$f/$n"; }
+    done
+    rm -rf $2/$f.new
+  done
+}
+
+update() {
+  step "checking the Linux image"
+  img=$LINUX
+  [ -f "$S/$img" ] || { fail "there is no $img on the stick"; return; }
+  [ "$(sha256sum $S/$img | cut -c1-64)" = "$(cut -c1-64 $S/$img.sha256 2>/dev/null)" ] ||
+    { fail "$img is damaged or has no checksum ($img.sha256)"; return; }
+  set -- $(thea-install payload $S/$img) || { fail "the image"; return; }
+  [ $# = 2 ] || { fail "this image can only be installed, not used to update"; return; }
+  off=$1; len=$2
+  nand install=1 || { fail "the NAND driver did not start"; return; }
+  find_bad || return
+  thea-install --bad $B check-kernel $S/$img || { fail "the image"; return; }
+  attach_data || return
+  old=$(cat /rw/roots/selected 2>/dev/null)
+  [ -n "$old" ] && [ -f /rw/roots/$old/etc/inittab ] ||
+    { detach_data; fail "there is no Trapdoor Linux on this machine to update: use Install"; return; }
+  took
+  echo ASK; sleep 1
+  thea-menu --out /dev/tty1 --scene /scene.raw --hold 2 "Update Linux? Your files and passwords are kept." "No, go back" "Yes, update: hold 3 seconds"
+  [ $? -eq 2 ] || { detach_data; echo "DONE. Nothing was changed."; return 0; }
+
+  step "making room"
+  for d in /rw/roots/*/; do d=${d%/}; [ "${d##*/}" = "$old" ] || rm -rf "$d"; done
+  modprobe squashfs 2>/dev/null
+  mkdir -p /new
+  L=$(losetup -f) && losetup -r -o $off $L $S/$img 2>/dev/null && mount -t squashfs -o ro $L /new ||
+    { detach_data; fail "the new system in $img would not open"; return; }
+  v=${img#trapdoor-}; v=${v%.raw}; new=trapdoor-$v; i=2
+  while [ -e /rw/roots/$new ]; do new=trapdoor-$v-$i; i=$((i + 1)); done
+  R=/rw/roots/$new
+
+  step "copying the new system"
+  { thea-install merge /new/roots/trapdoor /rw/roots/$old $R && carry_over /rw/roots/$old $R && add_keys $R; } ||
+    { rm -rf $R; umount /new; losetup -d $L; detach_data; fail "not enough room on the NAND for both: your system is unchanged"; return; }
+  # the kernel is new for both systems, so the old one gets its modules too, or going back would find none
+  for m in $R/usr/lib/modules/*; do
+    rm -rf /rw/roots/$old/usr/lib/modules/${m##*/} && cp -al $m /rw/roots/$old/usr/lib/modules/ || { fail "copying the modules"; return; }
+  done
+  mkdir -p /rw/splash
+  for f in /new/splash/*; do cp "$f" /rw/splash/.new && chmod 755 /rw/splash/.new && mv /rw/splash/.new /rw/splash/${f##*/}; done
+  umount /new; losetup -d $L
+  detach_data || return
+
+  step "writing the new kernel"
+  rmmod thea_nand_blk; nand install=1 || { fail "the NAND driver did not restart"; return; }
+  thea-install --bad $B kernel $S/$img || { fail "writing the kernel"; return; }
+
+  step "switching over"
+  attach_data || return
+  echo $old > /rw/roots/previous && echo $old > /rw/roots/proven && rm -f /rw/roots/trying && sync &&
+    echo $new > /rw/roots/selected || { fail "switching"; return; }
+  detach_data || return
+  took
+  echo; echo "DONE. Remove the stick, unplug the power, plug it in again, wait for the floppy light to stay on, then press the power button."
+  echo 1 > /sys/class/leds/thea1200:green:hdd/brightness 2>/dev/null
+}
+
 # Linux is one whole-chip image, trapdoor-<version>.raw, installed by the same restore as a backup.
 # $LINUX: the one chosen in the menu; unattended, the last by name
 install() {
@@ -212,19 +317,9 @@ install() {
 
   if [ -f $S/authorized_keys ]; then
     step "adding your SSH key"
-    # the driver keeps the bad blocks in its table on the chip
-    list=$(grep -o "^[0-9]*" $B | tr '\n' , | sed 's/,$//')
-    rmmod thea_nand_blk && nand mtd=1 write=1 ${list:+bad=$list} || { fail "the NAND driver did not restart"; return; }
-    modprobe lzo; modprobe lzo-rle 2>/dev/null
-    modprobe ubi mtd=thea_data,0,40 && modprobe ubifs || { fail "UBI"; return; }
-    mount -t ubifs -o noatime ubi0:data /rw || { fail "mount"; return; }
-    R=/rw/roots/trapdoor
-    mkdir -p $R/root/.ssh && cp $S/authorized_keys $R/root/.ssh/ && chmod 700 $R/root/.ssh && chmod 600 $R/root/.ssh/authorized_keys
-    line=$(grep '^guru:' $R/etc/passwd) && {
-      h=$R/home/guru/.ssh; mkdir -p $h && cp $S/authorized_keys $h/ && chmod 700 $h && chmod 600 $h/authorized_keys
-      chown -R $(echo "$line" | cut -d: -f3):$(echo "$line" | cut -d: -f4) $h; }
-    umount /rw || { fail "unmount"; return; }
-    rmmod ubifs; rmmod ubi
+    attach_data || return
+    add_keys /rw/roots/trapdoor
+    detach_data || return
   fi
   took
   echo; echo "DONE. Remove the stick, unplug the power, plug it in again, wait for the floppy light to stay on, then press the power button."
@@ -297,7 +392,10 @@ else
     set -- "Back up this machine"
     [ -n "$(backups)" ] || [ -f $S/stock.raw ] && set -- "$@" "Restore a backup"
     for f in $S/trapdoor-*.raw; do
-      [ -f "$f" ] && { f=${f##*/trapdoor-}; set -- "$@" "Install Linux ${f%.raw}"; }
+      [ -f "$f" ] || continue
+      # an image that carries its files as well can update a machine in place
+      thea-install payload "$f" >/dev/null 2>&1 && { u=${f##*/trapdoor-}; set -- "$@" "Update Linux ${u%.raw}"; }
+      f=${f##*/trapdoor-}; set -- "$@" "Install Linux ${f%.raw}"
     done
     set -- "$@" "Copy my Kickstarts and disks" "Finished"
     thea-menu --out /dev/tty1 --scene /scene.raw "Trapdoor $V. What would you like to do?" "$@"
@@ -315,6 +413,7 @@ else
         run copy_files "$copying" "$unchanged" ;;
       Copy*) run copy_files "$copying" "$unchanged" ;;
       Restore*) choose_backup || continue; run restore "$restoring" "$keep" ;;
+      Update*) LINUX=trapdoor-${chosen#Update Linux }.raw; run update "Updating Linux" "$keep" ;;
       Install*) LINUX=trapdoor-${chosen#Install Linux }.raw; run install "$installing" "$keep" ;;
       *) break ;;
     esac

@@ -39,7 +39,12 @@ pick_root() {
   r=$1/roots; name=$(cat $r/selected 2>/dev/null)
   case "$name" in ''|.*|*/*) return 0;; esac
   if [ "$(cat $r/proven 2>/dev/null)" = "$name" ]; then proven=1; else proven=; fi
-  if [ -f $r/trying ] && [ -z "$proven" ]; then mv $r/selected $r/failed; rm -f $r/trying; sync; return 0; fi
+  if [ -f $r/trying ] && [ -z "$proven" ]; then     # it was tried and never came up: go back to the one before, if any
+    mv $r/selected $r/failed; rm -f $r/trying
+    name=$(cat $r/previous 2>/dev/null)
+    case "$name" in ''|.*|*/*) sync; return 0;; esac
+    echo "$name" > $r/selected; echo "$name" > $r/proven; sync; proven=1
+  fi
   [ -x $r/$name/usr/bin/busybox ] && [ -x $r/$name/usr/bin/bash ] && [ -f $r/$name/etc/inittab ] || return 0
   if [ -n "$proven" ]; then echo "$r/$name"; return 0; fi      # it has come up before: no trial, a missing network drops nothing
   echo "$name" > $r/trying && sync && echo "$r/$name"      # if the mark cannot be written, there is no try

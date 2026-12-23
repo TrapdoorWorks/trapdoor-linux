@@ -34,13 +34,13 @@ IF YOU PLAN ON BACKING UP
 IF YOU PLAN ON RESTORING
   On the stick: backup-....raw and backup-....raw.sha256 in the trapdoor folder. It ERASES the machine and writes your
   backup to it, about ten minutes.
-  1. Start the installer and choose "Restore your backup". It is offered only for a backup made on this machine.
+  1. Start the installer, choose "Restore a backup" and pick one. Backups are numbered and never written over.
      It checks the file and that it fits before anything is erased.
   2. To erase, hold the button on "Yes" for three seconds. Do not unplug until it says DONE.
   3. Remove the stick, unplug, plug in, wait for the floppy light to stay on, then press the power button.
 
 IF YOU PLAN ON INSTALLING LINUX
-  It ERASES the machine. INSTALLING HAS NOT YET BEEN TRIED ON A REAL MACHINE; backup and restore have.
+  It ERASES the machine.
   On the stick: the stick download unzipped (trapdoor\ with trapdoor-<version>.raw), and another 600 MB free for the
   backup.
   1. For login over the network, put your SSH public key in trapdoor\ as authorized_keys.
@@ -51,6 +51,18 @@ IF YOU PLAN ON INSTALLING LINUX
   5. Copy the backup files from the stick to the PC, as above. They are your way back.
   Put your own Kickstart ROMs on a stick in THEA1200\Kickstarts. Leave Amiberry to get a command line on the screen.
   To set a password for the everyday user: passwd guru
+
+IF YOU HAVE TRAPDOOR LINUX AND WANT A NEWER ONE
+  Nothing is erased. UPDATING HAS NOT YET BEEN TRIED ON A REAL MACHINE.
+  1. Put the new trapdoor-<version>.raw and its .sha256 in the stick's trapdoor folder.
+  2. Start the installer and choose "Update Linux". Hold the button on "Yes" for three seconds.
+  3. Remove the stick, unplug, plug in, wait for the floppy light to stay on, then press the power button.
+  Your users, passwords and the files under /home and /root are kept. Programs you added with apt are not. If the new
+  system does not come up, the old one is started the next time. If there is no room for both, nothing is changed.
+
+YOUR KICKSTARTS AND DISKS
+  On a machine with the stock system, "Copy my Kickstarts and disks" puts them in THEA1200 on the stick. They are
+  licensed to you: do not share them.
 
 IF SOMETHING GOES WRONG
   The machine can always be put back in FEL mode with the button, whatever is on it. Send trapdoor\install.log.

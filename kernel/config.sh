@@ -62,6 +62,7 @@ y CMDLINE_FORCE
 # (patches/ raises the largest page block for a 1920x1080 console and gives the display a mouse pointer layer)
 y DMADEVICES; m DMA_SUN6I      # sound moves its data through the SoC's DMA controller
 m SOUND SND SND_SOC SND_SUN4I_I2S SND_SIMPLE_CARD DRM_DW_HDMI_I2S_AUDIO
+m SND_SEQUENCER       # Amiberry looks for MIDI devices, and ALSA complains where there is no sequencer
 # text console on HDMI (console=tty0): virtual terminal, framebuffer console and the DRM fbdev emulation
 y VT VT_CONSOLE CONSOLE_TRANSLATIONS FB FRAMEBUFFER_CONSOLE DRM_FBDEV_EMULATION FONT_SUPPORT FONTS FONT_8x16
 y LEDS_CLASS NEW_LEDS INPUT INPUT_KEYBOARD HID_SUPPORT HID HID_GENERIC USB_HID

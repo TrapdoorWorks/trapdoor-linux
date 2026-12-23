@@ -303,7 +303,7 @@ jobs:
       - name: Install tools
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends ca-certificates git python3 mtd-utils curl gcc libc6-dev linux-libc-dev
+          apt-get install -y --no-install-recommends ca-certificates git python3 mtd-utils squashfs-tools curl gcc libc6-dev linux-libc-dev
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
@@ -373,7 +373,9 @@ jobs:
           # the one image: the whole NAND, the same kind of file as a backup, installed by the same restore
           gcc -O2 -Wall -Werror -Ikernel/nand/ftl -o work/thea-install installer/thea-install.c kernel/nand/ftl/thea_nand.c
           IMG=trapdoor-${VERSION/+/-}.raw
-          work/thea-install image out/stick/trapdoor/$IMG in/boot/boot0-nand.raw in/boot/uboot-nand.raw work/boot.stream work/trapdoor-root.ubi
+          # the same files once more, for updating a machine without erasing it
+          mksquashfs work/image work/files.sqfs -noappend -comp gzip -no-xattrs -no-progress
+          work/thea-install image out/stick/trapdoor/$IMG in/boot/boot0-nand.raw in/boot/uboot-nand.raw work/boot.stream work/trapdoor-root.ubi work/files.sqfs
           : > work/no-bad-blocks
           work/thea-install --bad work/no-bad-blocks fits out/stick/trapdoor/$IMG
           (cd out/stick/trapdoor && sha256sum $IMG > $IMG.sha256)

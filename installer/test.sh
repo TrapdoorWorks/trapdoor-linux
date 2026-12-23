@@ -150,7 +150,51 @@ printf '0\n2\n4\n6\n' > "$W/bad4"
 "$W/thea-install" --bad "$W/bad4" --chip "$W/chip" fits "$W/one" && fail "installed with no block for boot0"
 printf '482\n498\n' > "$W/bad4"
 "$W/thea-install" --bad "$W/bad4" --chip "$W/chip" fits "$W/one" && fail "installed with no whole U-Boot"
-rm -f "$W/linux.ubi" "$W/boot0.raw" "$W/uboot.raw" "$W/one" "$W/chip"
+# the same image carrying its files too: still restores, gives them back, and its kernel can be written on its own
+head -c 300001 /dev/urandom > "$W/files"
+"$W/thea-install" payload "$W/one" 2>/dev/null && fail "found files in an image without any"
+"$W/thea-install" image "$W/two" "$W/boot0.raw" "$W/uboot.raw" "$W/boot.stream" "$W/linux.ubi" "$W/files" > /dev/null || fail "no image with files"
+read -r off len <<< "$("$W/thea-install" payload "$W/two")"
+[ "$off $len" = "$((4096 * B)) 300001" ] || fail "the files are at $off $len"
+cmp <(tail -c +$((off + 1)) "$W/two" | head -c $len) "$W/files" || fail "the files changed on the way"
+: > "$W/bad5"; head -c $((4096 * B)) /dev/zero | tr '\0' '\377' > "$W/chip"
+"$W/thea-install" --bad "$W/bad5" --chip "$W/chip" restore "$W/two" > /dev/null || fail "an image with files was not restored"
+same 64 64; same 512 512
+echo 66 > "$W/bad5"; head -c $((4096 * B)) /dev/zero | tr '\0' '\377' > "$W/chip"; cp "$W/chip" "$W/chip2"
+"$W/thea-install" --bad "$W/bad5" --chip "$W/chip" check-kernel "$W/two" > /dev/null || fail "check-kernel"
+"$W/thea-install" --bad "$W/bad5" --chip "$W/chip" kernel "$W/two" > /dev/null || fail "kernel"
+"$W/thea-install" --bad "$W/bad5" --chip "$W/chip2" stream "$W/boot.stream" > /dev/null
+cmp "$W/chip" "$W/chip2" || fail "the kernel from the image differs from the stream it was made of"
+rm -f "$W/linux.ubi" "$W/boot0.raw" "$W/uboot.raw" "$W/one" "$W/two" "$W/files" "$W/chip" "$W/chip2"
+
+# an update: the new system beside the old, sharing what is unchanged; your files and accounts come across
+O=$W/up/old N=$W/up/new D=$W/up/dest
+for r in "$O" "$N"; do mkdir -p $r/usr/bin $r/etc $r/home $r/root $r/usr/lib/modules/1; echo same > $r/usr/bin/same; echo conf > $r/etc/same; ln -s same $r/usr/bin/link; done
+echo old > $O/usr/bin/tool; echo new > $N/usr/bin/tool; chmod 755 $O/usr/bin/tool $N/usr/bin/tool
+printf 'root:x:0:\nguru:x:1000:\n' > $O/etc/passwd; printf 'root:x:0:\nfresh:x:101:\n' > $N/etc/passwd
+printf 'root:$old:1\n' > $O/etc/shadow; printf 'root:*:1\n' > $N/etc/shadow; echo mine > $O/etc/hostname; echo theirs > $N/etc/hostname
+mkdir -p $O/home/guru $O/etc/ssh $N/etc/ssh; echo work > $O/home/guru/disk.adf; echo key > $O/etc/ssh/ssh_host_ed25519_key; echo set > $O/root/settings
+echo default > $N/root/settings; echo extra > $N/root/newfile
+"$W/thea-install" merge "$N" "$O" "$D" | grep -q "unchanged and shared" || fail "merge"
+diff -r --no-dereference "$N" "$D" || fail "the merged tree is not the new system"
+[ $D/usr/bin/same -ef $O/usr/bin/same ] || fail "an unchanged file was not shared"
+[ $D/usr/bin/tool -ef $O/usr/bin/tool ] && fail "a changed file was shared"
+[ $D/etc/same -ef $O/etc/same ] && fail "a file under etc was shared"
+( eval "$(sed -n '/^carry_over()/,/^}/p' "$HERE/init")"; carry_over "$O" "$D" ) || fail "carrying over"
+[ "$(cut -d: -f1 $D/etc/passwd | tr '\n' ' ')" = "root guru fresh " ] || fail "accounts: $(cat $D/etc/passwd)"
+grep -q '^root:\$old:' $D/etc/shadow || fail "the password was lost"
+[ "$(cat $D/etc/hostname $D/root/settings $D/root/newfile | tr '\n' ' ')" = "mine set extra " ] || fail "own settings"
+[ $D/home/guru/disk.adf -ef $O/home/guru/disk.adf ] || fail "home was not shared"
+[ -f $D/etc/ssh/ssh_host_ed25519_key ] || fail "the host key was lost"
+[ -e $D/root.new ] || [ -e $D/home.new ] && fail "left something behind"
+# and if the new one never comes up, the old one is started again
+( eval "$(sed -n '/BEGIN pick_root/,/END pick_root/p' "$REPO/boot/ramdisk/init")"
+  R=$W/up/disk; for r in a b; do mkdir -p $R/roots/$r/usr/bin $R/roots/$r/etc; touch $R/roots/$r/etc/inittab; : > $R/roots/$r/usr/bin/busybox; : > $R/roots/$r/usr/bin/bash; chmod +x $R/roots/$r/usr/bin/*; done
+  echo a > $R/roots/previous; echo a > $R/roots/proven; echo b > $R/roots/selected
+  [ "$(pick_root $R)" = $R/roots/b ] || exit 1; [ "$(cat $R/roots/trying)" = b ] || exit 2
+  [ "$(pick_root $R)" = $R/roots/a ] || exit 3; [ "$(cat $R/roots/selected $R/roots/failed | tr '\n' ' ')" = "a b " ] || exit 4
+  [ "$(pick_root $R)" = $R/roots/a ] ) || fail "going back to the old system (step $?)"
+rm -rf "$W/up"
 
 # the menu, fed input events through a pipe
 gcc -O2 -Wall -Werror -o "$W/thea-menu" "$HERE/thea-menu.c"
