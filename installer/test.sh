@@ -131,6 +131,27 @@ dd if=/dev/zero of="$W/chip" bs=$B seek=1536 count=1 conv=notrunc status=none
 run restore "$W/backup"
 cmp "$W/chip" "$W/want" || fail "restoring the backup did not give the chip back"
 rm -f "$W/chip" "$W/want" "$W/backup"
+# the Linux image: block after block, past a bad one, blank pages at a block's end left alone. A file of zeros with
+# erased blocks stands in for the data area: block 2 of it is left as zeros, which counts as bad
+P=131072
+ubi_image() { printf 'UBI#'; head -c $((P - 4)) /dev/urandom; head -c $P /dev/urandom; head -c 4096 /dev/urandom
+              head -c $((P - 4096)) /dev/zero | tr '\0' '\377'; head -c $P /dev/urandom; }
+ubi_image > "$W/linux.ubi"
+head -c $((200 * P)) /dev/zero | tr '\0' '\377' > "$W/data"
+dd if=/dev/zero of="$W/data" bs=$P seek=2 count=1 conv=notrunc status=none
+"$W/thea-install" ubi-write "$W/data" "$W/linux.ubi" || fail "the Linux image was not written"
+peb() { dd if="$1" bs=$P skip=$2 count=1 status=none; }
+for pair in "0 0" "1 1" "3 2" "4 3"; do
+  set -- $pair; cmp <(peb "$W/data" $1) <(peb "$W/linux.ubi" $2) || fail "image block $2 is not in block $1"
+done
+[ "$(peb "$W/data" 2 | tr -d '\000' | wc -c)" = 0 ] || fail "the bad block was written"
+: > "$W/nobad"
+"$W/thea-install" --bad "$W/nobad" ubi-check "$W/linux.ubi" || fail "a good image was refused"
+head -c $((3 * P + 5)) "$W/linux.ubi" > "$W/short"
+"$W/thea-install" --bad "$W/nobad" ubi-check "$W/short" && fail "took a cut-off Linux image"
+head -c $((3 * P)) /dev/urandom > "$W/short"
+"$W/thea-install" --bad "$W/nobad" ubi-check "$W/short" && fail "took something that is not an image"
+rm -f "$W/linux.ubi" "$W/data" "$W/short"
 
 # the menu, fed input events through a pipe
 gcc -O2 -Wall -Werror -o "$W/thea-menu" "$HERE/thea-menu.c"

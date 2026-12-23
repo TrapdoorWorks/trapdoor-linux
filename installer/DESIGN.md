@@ -62,7 +62,7 @@ A short result file in plain words is written to the stick, apart from the detai
 |---|---|
 | NAND backup, verified | proven on one machine |
 | Restore of a whole-chip image | proven on one machine |
-| One guided PC program | `pc.py` has two command line steps |
+| Starting it from the PC | `start.cmd` or `start.sh`; `sunxi-fel` is not packed with the build yet |
 | Confirmation on the PC | an `ERASE` file on the stick, and a second run |
 | Light patterns | only "solid" after a finished install or restore |
 | Fitting a backup around blocks that are bad now | proven on one machine with 21 pairs moved |

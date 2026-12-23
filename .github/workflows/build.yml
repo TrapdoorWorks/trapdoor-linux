@@ -270,16 +270,27 @@ jobs:
           cp work/kernel/{Image,thea1200.dtb,thea_nand_blk.ko} in/initramfs.cpio.xz out/
           cp in/installer.cpio.xz in/boot/{boot0-nand.raw,uboot-nand.raw,u-boot-fel.bin} out/
           python3 boot/pack.py out/Image out/initramfs.cpio.xz out/thea1200.dtb out/boot.stream | tee pack.log
-          tar -C work/finished --numeric-owner -czf out/trapdoor-root.tar.gz .
+          # the Linux file system, ready to write: the tree sits where the startup ramdisk looks for it
+          sh rootfs/measure.sh work/finished "Root with the kernel's modules" > size.log
+          mkdir -p work/image/roots
+          mv work/finished work/image/roots/trapdoor
+          echo trapdoor > work/image/roots/selected
+          echo trapdoor > work/image/roots/proven
+          # the NAND's geometry: 2 KiB pages, 128 KiB blocks, 3580 of them for this area
+          mkfs.ubifs -r work/image -m 2048 -e 126976 -c 3580 -x lzo -o work/root.ubifs
+          printf '[data]\nmode=ubi\nimage=work/root.ubifs\nvol_id=0\nvol_type=dynamic\nvol_name=data\nvol_flags=autoresize\n' > work/ubinize.ini
+          ubinize -o out/trapdoor-root.ubi -m 2048 -p 128KiB -s 2048 work/ubinize.ini
+          cp installer/start.cmd installer/start.sh out/
+          sh installer/uenv.sh out
           (cd out && sha256sum * > SHA256SUMS && cat SHA256SUMS)
           {
             echo "Startup image: $(sed 's/^out.boot.stream: //' pack.log)"
             echo
-            sh rootfs/measure.sh work/finished "Root with the kernel's modules"
+            cat size.log
             echo
             echo "| | size |"
             echo "|---|---|"
-            for f in out/trapdoor-root.tar.gz out/Image out/initramfs.cpio.xz out/thea1200.dtb; do
+            for f in out/trapdoor-root.ubi out/Image out/initramfs.cpio.xz out/thea1200.dtb; do
               echo "| ${f#out/} | $(du -h "$f" | cut -f1) |"
             done
           } | tee -a "$GITHUB_STEP_SUMMARY"

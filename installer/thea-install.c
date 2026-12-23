@@ -10,7 +10,8 @@
  *   thea-install [options] backup <chip image>     read the whole chip into a new image, bit errors corrected
  *   thea-install [options] fits <chip image>       can this whole-chip image be restored here? writes nothing
  *   thea-install [options] restore <chip image>    write it to the (wiped) chip, every block verified, boot0 last
- *   thea-install mkvol <ubi device> <name> <bytes>
+ *   thea-install [options] ubi-check <ubi image>   is the Linux image whole, and is there room for it? writes nothing
+ *   thea-install ubi-write <mtd device> <ubi image>  write it to the (wiped) data area, every block verified
  *
  * A chip image is 4096 blocks of raw 2176-byte pages. Blocks that are all zeros in it (bad where it was taken) or all
  * 0xFF are not written. Data the image has for a block that is bad here moves to a spare one.
@@ -23,8 +24,9 @@
  * Build: gcc -O2 -Wall -static -Ikernel/nand/ftl -o thea-install installer/thea-install.c kernel/nand/ftl/thea_nand.c
  */
 #define _GNU_SOURCE
+#include <errno.h>
 #include <fcntl.h>
-#include <mtd/ubi-user.h>
+#include <mtd/mtd-user.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -38,6 +40,8 @@
 #define BLOCKS     4096u
 #define FIRST      64u                           /* the startup area */
 #define END        480u                          /* U-Boot starts here */
+#define DATA_FIRST  512u                         /* the file system's area: thea_nand_blk's mtd_first and mtd_nblocks */
+#define DATA_BLOCKS 3580u
 #define PPB        64u
 #define CHUNK      1024u
 #define PER_BLOCK  (PPB * CHUNK)
@@ -569,16 +573,94 @@ static void scan(const char *out)
 	printf("(%u marked on the chip, %u more from an earlier install, %u more from your list)\n", marks, stored, total - marks - stored);
 }
 
-static void mkvol(const char *dev, const char *name, const char *bytes)
+/* ---------------------------------------------------------------- the Linux file system, as a UBI image
+ *
+ * GitHub builds it ready made (ubinize). It goes to the data area block after block, passing over bad ones: UBI finds its
+ * blocks by their headers, not by where they are. Written through the MTD device, which does the error correction. */
+#define PEB        (PPB * THEA_DATA_SIZE)
+#define SPARE      160u                          /* blocks UBI keeps back for ones that fail later, and then some */
+
+/* the image is whole, and there is room for it among "good" blocks; returns its length in blocks */
+static unsigned image_pebs(FILE *f, unsigned good)
 {
-	struct ubi_mkvol_req req = { .vol_id = UBI_VOL_NUM_AUTO, .alignment = 1, .vol_type = UBI_DYNAMIC_VOLUME };
-	req.bytes = strtoll(bytes, NULL, 10);
-	if (strlen(name) > UBI_MAX_VOLUME_NAME) die("name too long");
-	req.name_len = strlen(name);
-	strcpy(req.name, name);
-	int fd = open(dev, O_RDONLY);
-	if (fd < 0 || ioctl(fd, UBI_IOCMKVOL, &req)) die("cannot make the volume");
+	char magic[4];
+	if (fseek(f, 0, SEEK_END)) die("cannot read the Linux image");
+	long long size = ftell(f);
+	rewind(f);
+	if (size < 3 * (long long)PEB || size % PEB || fread(magic, 1, 4, f) != 4 || memcmp(magic, "UBI#", 4))
+		die("this is not a Linux image, or it is cut short");
+	rewind(f);
+	unsigned need = size / PEB;
+	if (need + SPARE > good) die("the Linux image does not fit on this machine");
+	return need;
+}
+
+static void ubi_check(const char *file)
+{
+	FILE *f = fopen(file, "rb");
+	if (!f) die("cannot open the Linux image");
+	unsigned good = 0;
+	for (unsigned b = DATA_FIRST; b < DATA_FIRST + DATA_BLOCKS; b++) good += !bad[b];
+	unsigned need = image_pebs(f, good);
+	printf("the Linux image fits: %u blocks, %u good ones for it\n", need, good);
+	fclose(f);
+}
+
+/* is this block of the device bad? A plain file stands in for it in the tests: there a block of zeros is a bad one */
+static int peb_bad(int fd, unsigned peb)
+{
+	long long at = (long long)peb * PEB;
+	int r = ioctl(fd, MEMGETBADBLOCK, &at);
+	if (r >= 0) return r;
+	static uint8_t got[PEB];
+	if (pread(fd, got, PEB, at) != PEB) return 1;
+	for (unsigned i = 0; i < PEB; i++)
+		if (got[i]) return 0;
+	return 1;
+}
+
+static void ubi_write(const char *device, const char *file)
+{
+	static uint8_t want[PEB], got[PEB];
+	FILE *f = fopen(file, "rb");
+	int fd = open(device, O_RDWR);
+	if (!f || fd < 0) die("cannot open the Linux image or the NAND");
+	unsigned count = lseek(fd, 0, SEEK_END) / PEB, peb = 0;
+	unsigned need = image_pebs(f, count);
+	double start = now(), since = start;
+	for (unsigned n = 0; n < need; n++) {
+		if (fread(want, 1, PEB, f) != PEB) die("cannot read the Linux image");
+		/* pages left blank at the end of a block must stay erased: the file system writes them later */
+		unsigned used = PEB;
+		while (used) {
+			unsigned i = used - THEA_DATA_SIZE;
+			while (i < used && want[i] == 0xff) i++;
+			if (i < used) break;
+			used -= THEA_DATA_SIZE;
+		}
+		for (;; peb++) {
+			if (peb >= count) die("ran out of good blocks");
+			if (peb_bad(fd, peb)) continue;
+			long long at = (long long)peb * PEB;
+			if ((!used || pwrite(fd, want, used, at) == (ssize_t)used) &&
+			    pread(fd, got, PEB, at) == PEB && !memcmp(got, want, used)) break;
+			printf("block %u would not take it: marked as bad\n", DATA_FIRST + peb);
+			struct erase_info_user e = { .start = at, .length = PEB };
+			ioctl(fd, MEMERASE, &e);
+			if (ioctl(fd, MEMSETBADBLOCK, &at)) die("cannot mark a failed block");
+		}
+		peb++;
+		if (n % 256 == 255) {
+			double t = now();
+			printf("writing Linux: %u of %u blocks (%.0f s)\n", n + 1, need, t - since);
+			fflush(stdout);
+			since = t;
+		}
+	}
+	if (fsync(fd) && errno != EINVAL && errno != EROFS) die("cannot write to the NAND");
 	close(fd);
+	fclose(f);
+	printf("Linux written and verified: %u blocks in %.0f s\n", need, now() - start);
 }
 
 int main(int argc, char **argv)
@@ -593,7 +675,7 @@ int main(int argc, char **argv)
 	const char *cmd = n > 0 ? argv[i] : "";
 	setvbuf(stdout, NULL, _IOLBF, 0);
 
-	if (!strcmp(cmd, "mkvol") && n == 4) { mkvol(argv[i + 1], argv[i + 2], argv[i + 3]); return 0; }
+	if (!strcmp(cmd, "ubi-write") && n == 3) { ubi_write(argv[i + 1], argv[i + 2]); return 0; }
 	if (!strcmp(cmd, "scan") && n == 2) {
 		if (bad_file) load_bad();
 		thea_nand_init();
@@ -603,11 +685,12 @@ int main(int argc, char **argv)
 	}
 	if (!((!strcmp(cmd, "check") && n == 2) || (!strcmp(cmd, "wipe") && n == 1) ||
 	      (!strcmp(cmd, "raw") && n == 3) || (!strcmp(cmd, "stream") && n == 2) ||
-	      (!strcmp(cmd, "fits") && n == 2) || (!strcmp(cmd, "backup") && n == 2) || (!strcmp(cmd, "restore") && n == 2)))
-		die("usage: thea-install [--bad <file>] [--chip <file>] scan|check|wipe|raw|stream|backup|fits|restore|mkvol ...");
+	      (!strcmp(cmd, "fits") && n == 2) || (!strcmp(cmd, "ubi-check") && n == 2) || (!strcmp(cmd, "backup") && n == 2) || (!strcmp(cmd, "restore") && n == 2)))
+		die("usage: thea-install [--bad <file>] [--chip <file>] scan|check|wipe|raw|stream|backup|fits|restore|ubi-check|ubi-write ...");
 	load_bad();
 	thea_nand_init();
 	if (!strcmp(cmd, "check")) { load_stream(argv[i + 1]); return 0; }
+	if (!strcmp(cmd, "ubi-check")) { ubi_check(argv[i + 1]); return 0; }
 	if (!strcmp(cmd, "stream")) { size_t total = load_stream(argv[i + 1]); open_chip(); write_stream(total); return 0; }
 	if (!strcmp(cmd, "fits")) { FILE *f = open_image(argv[i + 1]); fit(f); puts(fits_line); return 0; }
 	open_chip();

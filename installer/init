@@ -1,5 +1,5 @@
 #!/bin/busybox sh
-# Installer ramdisk, started from a PC over FEL (installer/pc.py). It reads the folder "trapdoor" on a USB stick and shows
+# Installer ramdisk, started from a PC over FEL (installer/start.cmd, start.sh). It reads the folder "trapdoor" on a USB stick and shows
 # a menu on the TV (thea-menu): back up the NAND to the stick, restore that backup or another whole-chip image (stock.raw),
 # or install Linux. Reports go to the screen, the serial port and trapdoor/install.log. Nothing is erased before a button has been
 # held down to say so. Before an install erases anything, the whole NAND is backed up to the stick.
@@ -103,8 +103,9 @@ backup_only() {
 restore() {
   img=${IMG:-stock.raw}
   step "checking the stick (a few minutes)"
-  if [ $img = stock.raw ]; then (cd $S && grep ' stock.raw$' SHA256SUMS | sha256sum -c -)
-  else (cd $S && sha256sum -c $img.sha256); fi || { fail "$img is damaged or has no checksum"; return; }
+  # the .sha256 file starts with the checksum; the name after it does not matter, so a renamed backup keeps its own
+  [ "$(sha256sum $S/$img | cut -c1-64)" = "$(cut -c1-64 $S/$img.sha256 2>/dev/null)" ] ||
+    { fail "$img is damaged or has no checksum ($img.sha256)"; return; }
   nand install=1 || { fail "the NAND driver did not start"; return; }
   find_bad || return
   thea-install --bad $B fits $S/$img || { fail "the image"; return; }
@@ -121,7 +122,7 @@ restore() {
 
 install() {
   step "checking the stick"
-  for f in boot0-nand.raw uboot-nand.raw boot.stream trapdoor-root.tar.gz SHA256SUMS; do
+  for f in boot0-nand.raw uboot-nand.raw boot.stream trapdoor-root.ubi SHA256SUMS; do
     [ -f $S/$f ] || { fail "$f is missing"; return; }
   done
   (cd $S && sha256sum -c SHA256SUMS) || { fail "a file on the stick is damaged"; return; }
@@ -129,6 +130,7 @@ install() {
   nand install=1 || { fail "the NAND driver did not start"; return; }
   find_bad || return
   thea-install --bad $B check $S/boot.stream || { fail "the startup image"; return; }
+  thea-install --bad $B ubi-check $S/trapdoor-root.ubi || { fail "the Linux image"; return; }
   take_backup || return                       # no backup, no erase
   took
 
@@ -141,27 +143,25 @@ install() {
   step "writing the startup image"
   thea-install --bad $B stream $S/boot.stream || { fail "startup image"; return; }
 
-  step "making the file system"
+  step "writing Linux (a few minutes)"
   # the driver keeps these in its table on the chip
   list=$(grep -o "^[0-9]*" $B | tr '\n' , | sed 's/,$//')
   rmmod thea_nand_blk && nand mtd=1 write=1 ${list:+bad=$list} || { fail "the NAND driver did not restart"; return; }
+  m=$(sed -n 's/^mtd\([0-9]*\):.*"thea_data"/\1/p' /proc/mtd)
+  [ -n "$m" ] || { fail "the NAND has no data area"; return; }
+  thea-install ubi-write /dev/mtd$m $S/trapdoor-root.ubi || { fail "writing Linux"; return; }
+
+  step "checking that Linux mounts"
   modprobe lzo; modprobe lzo-rle 2>/dev/null
   modprobe ubi mtd=thea_data,0,40 && modprobe ubifs || { fail "UBI"; return; }
-  u=/sys/class/ubi/ubi0
-  thea-install mkvol /dev/ubi0 data $(($(cat $u/eraseblock_size) * $(cat $u/avail_eraseblocks))) || { fail "volume"; return; }
   mount -t ubifs -o noatime ubi0:data /rw || { fail "mount"; return; }
-
-  step "unpacking Linux (a few minutes)"
   R=/rw/roots/trapdoor
-  mkdir -p $R && tar -xzf $S/trapdoor-root.tar.gz -C $R || { fail "unpacking"; return; }
   if [ -f $S/authorized_keys ]; then
     mkdir -p $R/root/.ssh && cp $S/authorized_keys $R/root/.ssh/ && chmod 700 $R/root/.ssh && chmod 600 $R/root/.ssh/authorized_keys
     line=$(grep '^guru:' $R/etc/passwd) && {
       h=$R/home/guru/.ssh; mkdir -p $h && cp $S/authorized_keys $h/ && chmod 700 $h && chmod 600 $h/authorized_keys
       chown -R $(echo "$line" | cut -d: -f3):$(echo "$line" | cut -d: -f4) $h; }
   fi
-  # the only root there is: no trial, nothing to fall back to
-  echo trapdoor > /rw/roots/selected; echo trapdoor > /rw/roots/proven
   df -h /rw; umount /rw || { fail "unmount"; return; }
 
   # last, so that a machine whose install stopped earlier still falls back to FEL
@@ -186,7 +186,7 @@ else
     mine=$(my_backup)
     [ -f $S/$mine ] && set -- "$@" "Restore your backup"
     [ -f $S/stock.raw ] && set -- "$@" "Restore the image stock.raw"
-    [ -f $S/trapdoor-root.tar.gz ] && set -- "$@" "Install Linux"
+    [ -f $S/trapdoor-root.ubi ] && set -- "$@" "Install Linux"
     set -- "$@" "Finished"
     thea-menu --out /dev/tty1 --scene /scene.raw "What would you like to do?" "$@"
     n=$?

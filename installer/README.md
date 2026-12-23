@@ -3,24 +3,30 @@
 **It erases the whole NAND.** The backup, restoring a whole-chip image and the check-only run have been done on one
 machine. **Installing Linux has not been run yet.**
 
-You need a PC with Python and `sunxi-fel` (from sunxi-tools), a USB cable to the machine's OTG port, a FAT32 or exFAT USB
-stick, and the files the CI build packs as `system`.
+You need a PC, `sunxi-fel` (from sunxi-tools), a USB cable to the machine's OTG port, an exFAT or FAT32 USB stick, and
+the files the CI build packs as `system`. Nothing else has to be installed.
 
-1. `python installer/pc.py stick <system dir> <stick> --key id.pub`
-2. Connect a screen, put the stick in the machine, put it in FEL mode, then `python installer/pc.py boot <system dir>`.
-3. Choose from the menu on the screen with the mouse, the gamepad or a keyboard. Nothing is erased until a button has
+1. On the stick, make a folder called `trapdoor` and copy everything from `system` into it. For network login, add your
+   SSH public key there as `authorized_keys`.
+2. On the PC, put `sunxi-fel` (`sunxi-fel.exe` on Windows) into the `system` folder. **It is not packed with the build yet.**
+   Windows also needs a USB driver for FEL mode, once per PC: with the machine in FEL mode, run Zadig
+   (https://zadig.akeo.ie), pick the device with USB ID 1F3A EFE8 and install WinUSB for it. Linux and macOS need none.
+3. Put the stick in the machine and connect a screen. Run `start.cmd` (Windows) or `sh start.sh` (Linux, macOS) from the
+   `system` folder, with the machine in FEL mode.
+4. Choose from the menu on the screen with the mouse, the gamepad or a keyboard. Nothing is erased until a button has
    been held down on "Yes" for three seconds. Reports go to the screen and to `trapdoor/install.log` on the stick.
 
-**The menu has been tested on a PC only**, not yet on a machine.
+**The menu and the Linux image have been tested on a PC only**, not yet on a machine.
 
-To work without the menu (over a serial adapter), add `--erase` in step 1: the stick then holds the go-ahead in advance.
+To work without the menu (over a serial adapter): an empty file called `ERASE` in the folder says yes in advance, one
+called `BACKUP` makes a backup and stops.
 
 ## The backup
 
 Before an install erases anything, the installer saves the whole NAND to the stick as `trapdoor/backup-<id>.raw`
 (570 MB; `<id>` is the SoC's serial number). It already does this on the check-only run. Copy the file somewhere safe: it
 is the way back, and it holds that machine's own software, so it is not for sharing. A backup already on the stick is
-checked and kept, never replaced. To take only a backup: `python installer/pc.py stick <system dir> <stick> --backup`.
+checked and kept, never replaced. To take only a backup, choose it in the menu.
 
 Bit errors found on the way are corrected in the file. Pages in a format the tool cannot check (boot0 among them) are
 saved as repeated reads agreed, and listed in `backup-<id>.raw.unchecked`. The counts are in `backup-<id>.raw.details`.
@@ -29,13 +35,10 @@ areas the stock system keeps for itself), with the same partition contents as th
 
 ## Restoring a whole-chip image
 
-If you have a full-page image of your machine (4096 blocks of 64 pages of 2176 bytes), the installer writes it back:
-
-    python installer/pc.py stick <system dir> <stick> --restore <image>
-
-Then step 2, and "Restore the image stock.raw". (A backup the installer made itself needs none of this: the menu
-offers "Restore your backup".) Every block is read back. Blocks that are all
-zeros or all blank in the image are left erased.
+If you have a full-page image of your machine (4096 blocks of 64 pages of 2176 bytes), put it in the `trapdoor` folder
+as `stock.raw`, with its SHA-256 in `stock.raw.sha256`. Then choose "Restore the image stock.raw" in the menu. (A backup
+the installer made itself needs none of this: the menu offers "Restore your backup".) Every block is read back. Blocks
+that are all zeros or all blank in the image are left erased.
 
 If a block is bad on the machine now but the image has data for it, that data moves to a spare pair of blocks: the stock
 system finds it by the tags on its pages. Boot0 and the boot package sit at fixed places and exist in several copies, so
@@ -61,7 +64,8 @@ you can run the installer again.
 
 | File | What it is |
 |---|---|
-| `pc.py` | fills the stick and starts the installer over FEL |
+| `start.cmd`, `start.sh` | start the installer over FEL from a PC |
+| `uenv.sh` | writes the settings U-Boot needs for that, in each build |
 | `init` | the installer ramdisk's script |
 | `thea-install.c` | erases and writes the NAND |
 | `thea-menu.c` | the menu on the screen |

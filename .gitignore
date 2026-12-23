@@ -27,3 +27,4 @@ Module.symvers
 modules.order
 *.stream
 work/
+!installer/start.cmd
