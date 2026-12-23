@@ -10,7 +10,7 @@
  * "thea-menu --text --out <tty>" gives the screen back to the text console.
  *
  * With --progress it shows how a long job is going instead: it reads the installer's output on standard input, shows the
- * step ("== ..."), a bar and the time left ("... N of M blocks (S s)", S for the last 256), and ends on DONE or, after
+ * step ("== ..."), a bar and the time left ("... N of M blocks (S s)" or "... files (S s)", S for the last 256), and ends on DONE or, after
  * "FAILED: ...", STOPPED. While a step has no figures a block moves along the bar over a running clock, so that it is seen
  * to be alive. A line "ASK" stops all drawing until the next step: a question is about to be put on the screen.
  * After a line "STOPPABLE", and until the next step, Esc or a button held down for two seconds makes the --stop <file>: the job
@@ -399,7 +399,8 @@ static void follow(const char *title, const char *note, const char *stop, const 
 			state = STOPPED;
 		} else if (!strncmp(l, "DONE. ", 6)) {
 			if (state != STOPPED) { snprintf(said, sizeof said, "%.199s", l + 6); state = DONE; }
-		} else if (colon && sscanf(colon + 2, "%u of %u blocks (%u s)", &done, &all, &seconds) == 3 && all && done <= all) {
+		} else if (colon && (sscanf(colon + 2, "%u of %u blocks (%u s)", &done, &all, &seconds) == 3 ||
+				      sscanf(colon + 2, "%u of %u files (%u s)", &done, &all, &seconds) == 3) && all && done <= all) {
 			percent = done * 100ULL / all;
 			left = done && done < all && seconds ? (int)((unsigned long long)seconds * (all - done) / 256) : -1;
 		}

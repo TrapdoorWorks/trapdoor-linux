@@ -731,6 +731,33 @@ static void squashfs_list(const char *file)
 
 /* ---------------------------------------------------------------- an update beside the system that is there */
 static unsigned long long copied, shared;
+static unsigned files, done;          /* for the percentage: the progress screen reads these lines */
+static double merge_since;
+
+static void count_files(const char *path)
+{
+	struct stat s;
+	if (lstat(path, &s)) die("cannot read the new system");
+	if (!S_ISDIR(s.st_mode)) { files++; return; }
+	DIR *d = opendir(path);
+	struct dirent *e;
+	if (!d) die("cannot read the new system");
+	while ((e = readdir(d))) {
+		char next[4096];
+		if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+		if (snprintf(next, sizeof next, "%s/%s", path, e->d_name) >= (int)sizeof next) die("a file name is too long");
+		count_files(next);
+	}
+	closedir(d);
+}
+
+static void one_done(void)
+{
+	if (++done % 256 && done != files) return;
+	double t = now();
+	printf("copying: %u of %u files (%.0f s)\n", done, files, t - merge_since);
+	merge_since = t;
+}
 
 static int same_contents(const char *a, const char *b)
 {
@@ -780,7 +807,7 @@ static void merge(const char *from, const char *old, const char *to, const char 
 	} else if (S_ISREG(s.st_mode)) {
 		int changes_in_place = !strncmp(path, "/etc/", 5) || !strncmp(path, "/var/", 5);
 		if (!changes_in_place && !lstat(b, &o) && S_ISREG(o.st_mode) && o.st_size == s.st_size && o.st_mode == s.st_mode &&
-		    o.st_uid == s.st_uid && o.st_gid == s.st_gid && same_contents(a, b) && !link(b, c)) { shared++; return; }
+		    o.st_uid == s.st_uid && o.st_gid == s.st_gid && same_contents(a, b) && !link(b, c)) { shared++; one_done(); return; }
 		copy_file(a, c);
 		copied += s.st_size;
 	} else if (S_ISLNK(s.st_mode)) {
@@ -792,6 +819,7 @@ static void merge(const char *from, const char *old, const char *to, const char 
 	} else if (mknod(c, s.st_mode, s.st_rdev)) die("cannot make a special file");
 	if (lchown(c, s.st_uid, s.st_gid)) die("cannot set an owner");
 	if (!S_ISLNK(s.st_mode) && chmod(c, s.st_mode & 07777)) die("cannot set permissions");      /* after the owner */
+	if (!S_ISDIR(s.st_mode)) one_done();
 }
 
 int main(int argc, char **argv)
@@ -810,6 +838,8 @@ int main(int argc, char **argv)
 	if (!strcmp(cmd, "squashfs") && n == 2) { squashfs_list(argv[i + 1]); return 0; }
 	if (!strcmp(cmd, "image") && n == 6) { thea_nand_init(); image(argv[i + 1], argv[i + 2], argv[i + 3], argv[i + 4], argv[i + 5]); return 0; }
 	if (!strcmp(cmd, "merge") && n == 4) {
+		count_files(argv[i + 1]);
+		merge_since = now();
 		merge(argv[i + 1], argv[i + 2], argv[i + 3], "");
 		printf("%llu files unchanged and shared, %llu MB of new ones\n", shared, copied / 1000000);
 		return 0;

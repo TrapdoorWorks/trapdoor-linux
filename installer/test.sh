@@ -160,7 +160,9 @@ printf 'root:x:0:\nguru:x:1000:\n' > $O/etc/passwd; printf 'root:x:0:\nfresh:x:1
 printf 'root:$old:1\n' > $O/etc/shadow; printf 'root:*:1\n' > $N/etc/shadow; echo mine > $O/etc/hostname; echo theirs > $N/etc/hostname
 mkdir -p $O/home/guru $O/etc/ssh $N/etc/ssh; echo work > $O/home/guru/disk.adf; echo key > $O/etc/ssh/ssh_host_ed25519_key; echo set > $O/root/settings
 echo default > $N/root/settings; echo extra > $N/root/newfile
-"$W/thea-install" merge "$N" "$O" "$D" | grep -q "unchanged and shared" || fail "merge"
+"$W/thea-install" merge "$N" "$O" "$D" > "$W/merge.log" || fail "merge"
+grep -q "unchanged and shared" "$W/merge.log" || fail "merge"
+grep -Eq "^copying: ([0-9]+) of \1 files" "$W/merge.log" || fail "the progress did not reach the end: $(cat $W/merge.log)"
 diff -r --no-dereference "$N" "$D" || fail "the merged tree is not the new system"
 [ $D/usr/bin/same -ef $O/usr/bin/same ] || fail "an unchanged file was not shared"
 [ $D/usr/bin/tool -ef $O/usr/bin/tool ] && fail "a changed file was shared"

@@ -5,18 +5,26 @@ name: build
 on:
   push:
     branches: [main]
-    tags: ['v*']                 # a tag publishes a release
     paths-ignore: ['**.md', 'LICENSE']
   pull_request:
     paths-ignore: ['**.md', 'LICENSE']
   workflow_dispatch:
+  workflow_call:                 # release.yml builds through this, with the version it is releasing
+    inputs:
+      version:
+        type: string
+        default: ''
+    outputs:
+      name:
+        value: ${{ jobs.image.outputs.name }}
 
 permissions:
   contents: read
 
+# a newer push replaces a build still running; a release is never cancelled by one
 concurrency:
-  group: build-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.workflow != 'Release' }}
 
 defaults:
   run:
@@ -332,10 +340,13 @@ jobs:
           path: in/fel-linux
       - name: Version
         id: version
+        env:
+          RELEASE: ${{ inputs.version }}
         run: |
-          v=$(cat VERSION)
-          echo "VERSION=$v+${GITHUB_SHA::7}" >> "$GITHUB_ENV"
-          echo "name=trapdoor-$v-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+          # a release has exactly its version; any other build says which commit it is
+          v=${RELEASE:-$(cat VERSION)+${GITHUB_SHA::7}}
+          echo "VERSION=$v" >> "$GITHUB_ENV"
+          echo "name=trapdoor-${v/+/-}" >> "$GITHUB_OUTPUT"
 
       - name: Put the root together
         run: |
@@ -443,36 +454,3 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" \
             --jq '.artifacts[] | select(.name | IN("boot", "kernel", "mesa", "ramdisk", "root-tree", "sunxi-fel", "sunxi-fel-linux")) | .id' |
             while read -r id; do gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id"; done
-
-  release:
-    name: release
-    needs: [image]
-    if: startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
-        with:
-          name: ${{ needs.image.outputs.name }}-pc
-          path: pc
-      - uses: actions/download-artifact@v8
-        with:
-          name: ${{ needs.image.outputs.name }}-install
-          path: install
-      - uses: actions/download-artifact@v8
-        with:
-          name: ${{ needs.image.outputs.name }}-update
-          path: update
-      - name: Publish
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          [ "$GITHUB_REF_NAME" = "v$(cat VERSION)" ] || { echo "the tag does not match the VERSION file"; exit 1; }
-          v=$(cat VERSION)
-          (cd pc && zip -r "../trapdoor-$v-pc.zip" .)
-          (cd install && zip -r "../trapdoor-$v-install.zip" .)
-          (cd update && zip -r "../trapdoor-$v-update.zip" .)
-          gh release create "$GITHUB_REF_NAME" "trapdoor-$v-pc.zip" "trapdoor-$v-install.zip" "trapdoor-$v-update.zip" --repo "$GITHUB_REPOSITORY" --title "Trapdoor Linux $(cat VERSION)" \
-            --notes "Unzip the pc file on your computer and read START-HERE.txt. To install, unzip the install file onto a USB stick; to update a machine that already runs Trapdoor, the update file."
