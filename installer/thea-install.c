@@ -7,6 +7,7 @@
  *   thea-install [options] wipe                    erase every block that is not listed as bad
  *   thea-install [options] raw <block> <image>     write a page image (boot0, U-Boot) at a block, and verify it
  *   thea-install [options] stream <boot.stream>    write the startup image from block 64, around bad blocks
+ *   thea-install [options] backup <chip image>     read the whole chip into a new image, bit errors corrected
  *   thea-install [options] fits <chip image>       can this whole-chip image be restored here? writes nothing
  *   thea-install [options] restore <chip image>    write it to the (wiped) chip, every block verified, boot0 last
  *   thea-install mkvol <ubi device> <name> <bytes>
@@ -43,6 +44,7 @@
 #define TRIES      2
 #define READS      24                            /* reads of one page before a difference counts */
 #define STRAY      8                             /* zero bits an erased page may show */
+#define VOTES      5                             /* reads that decide a page with no usable error correction */
 #define WEAK       4                             /* bits a restored page may differ by: well within what the stock system corrects */
 
 static uint8_t bad[BLOCKS];
@@ -333,6 +335,75 @@ static void restore(FILE *f)
 	printf("restored and verified\n");
 }
 
+/* ---------------------------------------------------------------- backup */
+
+struct tally { unsigned long clean, fixed, bits, blank, unchecked, unsteady; };
+
+/* One page as it should be written back. A page that passes its error correction is saved as it is, or rebuilt clean if
+ * bits had flipped. Anything else (boot0 and a few other areas use another format) is decided by repeated reads. */
+static void backup_page(unsigned b, unsigned p, uint8_t *out, struct tally *t, FILE *list)
+{
+	static uint8_t got[VOTES][THEA_RAW176], plain[THEA_RAW176];
+	int reads = 0;
+	for (int r = 0; r < READS && reads < VOTES; r++) {
+		if (read_page(b, p, got[reads])) continue;
+		int n = thea_page_decode176(got[reads], p, plain);
+		if (n == THEA_PAGE_ERASED) { memset(out, 0xff, THEA_RAW176); t->blank++; return; }
+		if (n == 0) { memcpy(out, got[reads], THEA_RAW176); t->clean++; return; }
+		if (n > 0) { thea_page_encode176(plain, plain + THEA_DATA_SIZE, p, out); t->fixed++; t->bits += n; return; }
+		reads++;
+	}
+	if (reads < VOTES) { printf("block %u page %u cannot be read\n", b, p); die("the backup is not complete"); }
+	int unsteady = 0;
+	for (unsigned i = 0; i < THEA_RAW176; i++) {
+		unsigned v = 0;
+		for (int bit = 0; bit < 8; bit++) {
+			int ones = 0;
+			for (int r = 0; r < VOTES; r++) ones += got[r][i] >> bit & 1;
+			if (ones && ones < VOTES) unsteady = 1;
+			v |= (unsigned)(ones > VOTES / 2) << bit;
+		}
+		out[i] = v;
+	}
+	t->unchecked++;
+	t->unsteady += unsteady;
+	fprintf(list, "%u %u%s\n", b, p, unsteady ? " reads differ" : "");
+}
+
+static void backup(const char *file)
+{
+	static uint8_t raw[BLOCK_RAW];
+	static uint32_t sum[BLOCKS];
+	char part[1024], notes[1024];
+	struct tally t = { 0 };
+	unsigned skipped = 0;
+	if (!access(file, F_OK)) die("there is already a file of that name: a backup is never written over");
+	snprintf(part, sizeof part, "%s.part", file);
+	snprintf(notes, sizeof notes, "%s.unchecked", file);
+	FILE *f = fopen(part, "wb"), *list = fopen(notes, "w");
+	if (!f || !list) die("cannot create the backup");
+	for (unsigned b = 0; b < BLOCKS; b++) {
+		if (bad[b]) { memset(raw, 0, sizeof raw); skipped++; }
+		else for (unsigned p = 0; p < PPB; p++) backup_page(b, p, raw + p * THEA_RAW176, &t, list);
+		sum[b] = crc32_of(raw, sizeof raw);
+		if (fwrite(raw, 1, sizeof raw, f) != sizeof raw) die("cannot write the backup: is there room?");
+		if (b % 256 == 255) printf("backing up: %u of %u blocks\n", b + 1, BLOCKS);
+	}
+	if (fflush(f) || fsync(fileno(f)) || fclose(f) || fclose(list)) die("cannot write the backup");
+
+	/* read it back from the stick itself, not from memory */
+	f = fopen(part, "rb");
+	if (!f) die("cannot read the backup back");
+	posix_fadvise(fileno(f), 0, 0, POSIX_FADV_DONTNEED);
+	for (unsigned b = 0; b < BLOCKS; b++)
+		if (fread(raw, 1, sizeof raw, f) != sizeof raw || crc32_of(raw, sizeof raw) != sum[b]) die("the backup did not save correctly");
+	fclose(f);
+	if (rename(part, file)) die("cannot name the backup");
+	printf("backup saved and checked: %lu pages good, %lu repaired (%lu bits), %lu blank\n", t.clean, t.fixed, t.bits, t.blank);
+	printf("%lu pages have no error correction this tool reads: saved as %u reads agreed (%lu of them unsteady)\n", t.unchecked, VOTES, t.unsteady);
+	printf("%u bad blocks left out\n", skipped);
+}
+
 /* the marks on the chip, plus the table an earlier install left (blocks that failed in use carry no mark) */
 static void scan(const char *out)
 {
@@ -402,8 +473,8 @@ int main(int argc, char **argv)
 	}
 	if (!((!strcmp(cmd, "check") && n == 2) || (!strcmp(cmd, "wipe") && n == 1) ||
 	      (!strcmp(cmd, "raw") && n == 3) || (!strcmp(cmd, "stream") && n == 2) ||
-	      (!strcmp(cmd, "fits") && n == 2) || (!strcmp(cmd, "restore") && n == 2)))
-		die("usage: thea-install [--bad <file>] [--chip <file>] scan|check|wipe|raw|stream|fits|restore|mkvol ...");
+	      (!strcmp(cmd, "fits") && n == 2) || (!strcmp(cmd, "backup") && n == 2) || (!strcmp(cmd, "restore") && n == 2)))
+		die("usage: thea-install [--bad <file>] [--chip <file>] scan|check|wipe|raw|stream|backup|fits|restore|mkvol ...");
 	load_bad();
 	thea_nand_init();
 	if (!strcmp(cmd, "check")) { load_stream(argv[i + 1]); return 0; }
@@ -411,6 +482,7 @@ int main(int argc, char **argv)
 	if (!strcmp(cmd, "fits")) { fits(open_image(argv[i + 1])); return 0; }
 	open_chip();
 	if (!strcmp(cmd, "wipe")) wipe();
+	else if (!strcmp(cmd, "backup")) backup(argv[i + 1]);
 	else if (!strcmp(cmd, "restore")) { FILE *f = open_image(argv[i + 1]); fits(f); restore(f); }
 	else write_raw(strtoul(argv[i + 1], NULL, 10), argv[i + 2]);
 	return 0;

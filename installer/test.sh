@@ -75,5 +75,51 @@ is_byte 1536 000 || fail "bad block 1536 was touched"
 # data for a block that is bad here is refused
 printf '100\n' > "$W/bad3"; "$W/thea-install" --bad "$W/bad3" --chip "$W/chip" fits "$W/image" && fail "restored over a bad block"
 head -c 1000000 "$W/image" > "$W/short"; run fits "$W/short" && fail "took a cut-off chip image"
-rm -f "$W/chip" "$W/chip.before" "$W/image"
+# backup: pages in the stock format, some with flipped bits, plus pages in no known format
+cat > "$W/pages.c" <<'C'
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "thea_nand.h"
+/* writes <chip> (with damage) and <want> (what a backup of it should hold) */
+int main(int argc, char **argv)
+{
+	static uint8_t clean[THEA_RAW176], dirty[THEA_RAW176], zero[THEA_RAW176], data[THEA_DATA_SIZE];
+	FILE *chip = fopen(argv[1], "wb"), *want = fopen(argv[2], "wb");
+	thea_nand_init();
+	srand(1);
+	for (unsigned b = 0; b < 4096; b++)
+		for (unsigned p = 0; p < 64; p++) {
+			const uint8_t tag[8] = { 0xff, 0x41, b >> 8, b & 255, p, 0, 0, 0 };
+			memset(clean, 0xff, sizeof clean);
+			if (b == 1536) memset(clean, 0, sizeof clean);
+			else if (b == 0) for (int i = 0; i < THEA_RAW176; i++) clean[i] = rand();        /* another format */
+			else if ((b == 5 || b == 200 || b == 4000) && p != 7) {
+				for (int i = 0; i < THEA_DATA_SIZE; i++) data[i] = rand();
+				thea_page_encode176(data, tag, p, clean);
+			}
+			memcpy(dirty, clean, sizeof dirty);
+			if (b == 5 && p < 4) for (int k = 0; k < 6; k++) dirty[(p * 331 + k * 353) % THEA_RAW176] ^= 1 << k;
+			if (b == 200 && p == 7) dirty[100] ^= 4;                                          /* a stray bit on a blank page */
+			fwrite(dirty, 1, sizeof dirty, chip);
+			fwrite(b == 1536 ? zero : clean, 1, sizeof clean, want);
+		}
+	return fclose(chip) || fclose(want);
+}
+C
+gcc -O2 -Wall -Werror -I"$REPO/kernel/nand/ftl" -o "$W/pages" "$W/pages.c" "$REPO/kernel/nand/ftl/thea_nand.c"
+"$W/pages" "$W/chip" "$W/want"
+echo 1536 > "$W/bad"
+rm -f "$W/backup" "$W/backup.part"
+run backup "$W/backup" | tee "$W/backup.log"
+cmp "$W/backup" "$W/want" || fail "the backup is not the clean image"
+grep -q " 5 repaired\|, 4 repaired" "$W/backup.log" || fail "the flipped bits were not reported"
+[ "$(wc -l < "$W/backup.unchecked")" = 64 ] || fail "block 0 should be the only unchecked pages"
+run backup "$W/backup" && fail "wrote over a backup"
+# and it goes back: onto an erased chip, then compared
+head -c $((4096 * B)) /dev/zero | tr '\0' '\377' > "$W/chip"
+dd if=/dev/zero of="$W/chip" bs=$B seek=1536 count=1 conv=notrunc status=none
+run restore "$W/backup"
+cmp "$W/chip" "$W/want" || fail "restoring the backup did not give the chip back"
+rm -f "$W/chip" "$W/want" "$W/backup"
 echo "all tests passed"

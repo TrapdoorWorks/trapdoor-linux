@@ -2,7 +2,8 @@
 # Installer ramdisk, started from a PC over FEL (installer/pc.py). It reads the folder "trapdoor" on a USB stick and reports
 # to the screen, the serial port and trapdoor/install.log. It only checks, unless that folder holds a file called ERASE:
 # then it ERASES THE WHOLE NAND (except the listed bad blocks) and installs what is in the folder. With a whole-chip
-# image in the folder (stock.raw) it restores that in place of installing.
+# image in the folder (stock.raw) it restores that in place of installing. Before an install erases anything, the whole
+# NAND is backed up to the stick; with a file called BACKUP in the folder, that is all it does.
 /bin/busybox --install -s /bin
 export PATH=/bin
 mount -t proc proc /proc
@@ -14,7 +15,7 @@ exec </dev/null >/dev/tty1 2>&1
 echo 4 > /proc/sys/kernel/printk
 
 for m in leds-gpio display-connector sun8i_tcon_top sun8i-mixer sun4i-tcon sun8i-drm-hdmi sun4i-drm fixed phy_sun4i_usb phy_sun50i_usb3 \
-         sunxi musb_hdrc xhci_plat_hcd dwc3 ehci_platform ohci_platform usb_storage uas sd_mod vfat exfat nls_cp437 nls_ascii nls_utf8; do
+         nvmem_sunxi_sid sunxi musb_hdrc xhci_plat_hcd dwc3 ehci_platform ohci_platform usb_storage uas sd_mod vfat exfat nls_cp437 nls_ascii nls_utf8; do
   modprobe $m 2>/dev/null
 done
 
@@ -50,6 +51,32 @@ find_bad() {
   cat $B; cp $B $S/bad-blocks-found.txt
 }
 
+# This machine's backup on the stick, made now if there is none. Named after the SoC's serial number, so that a stick used
+# on two machines keeps them apart. An existing backup is checked and kept, never replaced.
+take_backup() {
+  id=$(od -An -tx1 -N16 /sys/bus/nvmem/devices/sunxi-sid0/nvmem 2>/dev/null | tr -d ' \n')
+  n=backup-${id:-unknown}.raw
+  if [ -f $S/$n ]; then
+    step "checking the backup already on the stick"
+    (cd $S && sha256sum -c $n.sha256) || { fail "$n is damaged or incomplete: move it away and run again"; return 1; }
+    return 0
+  fi
+  free=$(df -k $S | tail -n 1 | awk '{print $(NF-2)}')
+  [ "$free" -ge 570000 ] || { fail "the stick needs 600 MB free for the backup"; return 1; }
+  step "backing up the NAND (several minutes)"
+  thea-install --bad $B backup $S/$n || { fail "the backup"; return 1; }
+  (cd $S && sha256sum $n > $n.sha256) && sync || { fail "cannot write to the stick"; return 1; }
+  echo "your backup is trapdoor/$n: copy it somewhere safe. It is this machine's own and not for sharing."
+}
+
+backup_only() {
+  nand install=1 || { fail "the NAND driver did not start"; return; }
+  find_bad || return
+  take_backup || return
+  echo; echo "DONE. Nothing on the NAND was changed. Remove the stick and unplug the power."
+  echo 1 > /sys/class/leds/thea1200:green:hdd/brightness 2>/dev/null
+}
+
 restore() {
   step "checking the stick (a few minutes)"
   (cd $S && grep ' stock.raw$' SHA256SUMS | sha256sum -c -) || { fail "stock.raw is damaged or has no checksum"; return; }
@@ -80,6 +107,7 @@ install() {
   nand install=1 || { fail "the NAND driver did not start"; return; }
   find_bad || return
   thea-install --bad $B check $S/boot.stream || { fail "the startup image"; return; }
+  take_backup || return                       # no backup, no erase
 
   if [ ! -f $S/ERASE ]; then
     echo; echo "CHECK ONLY: everything is in order and nothing was written."
@@ -127,7 +155,7 @@ install() {
   echo 1 > /sys/class/leds/thea1200:green:hdd/brightness 2>/dev/null
 }
 
-what=install; [ -f $S/stock.raw ] && what=restore
+what=install; [ -f $S/stock.raw ] && what=restore; [ -f $S/BACKUP ] && what=backup_only
 $what 2>&1 | tee -a $S/install.log /dev/ttyS0
 sync
 umount /stick

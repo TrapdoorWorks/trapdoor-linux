@@ -1,8 +1,7 @@
 # Installer
 
 **It erases the whole NAND.** Restoring a whole-chip image and the check-only run have been done on one machine.
-**Installing Linux has not been run yet.** There is no backup step: without your own full-page image there is no way back
-to the stock system.
+**Installing Linux has not been run yet, and neither has the backup on a machine.**
 
 You need a PC with Python and `sunxi-fel` (from sunxi-tools), a USB cable to the machine's OTG port, a FAT32 or exFAT USB
 stick, and the files the CI build packs as `system`.
@@ -11,6 +10,16 @@ stick, and the files the CI build packs as `system`.
 2. Put the stick in the machine, put it in FEL mode, then `python installer/pc.py boot <system dir>`.
    This only checks. The result is on the screen and in `trapdoor/install.log` on the stick.
 3. If it is in order, run step 1 again with `--erase` added, and step 2 again.
+
+## The backup
+
+Before an install erases anything, the installer saves the whole NAND to the stick as `trapdoor/backup-<id>.raw`
+(570 MB; `<id>` is the SoC's serial number). It already does this on the check-only run. Copy the file somewhere safe: it
+is the way back, and it holds that machine's own software, so it is not for sharing. A backup already on the stick is
+checked and kept, never replaced. To take only a backup: `python installer/pc.py stick <system dir> <stick> --backup`.
+
+Bit errors found on the way are corrected in the file. Pages in a format the tool cannot check (boot0 among them) are
+saved as repeated reads agreed, and listed in `backup-<id>.raw.unchecked`.
 
 ## Restoring a whole-chip image
 
@@ -45,4 +54,4 @@ you can run the installer again.
 | `thea-install.c` | erases and writes the NAND |
 | `test.sh` | runs `thea-install` against a file that stands in for the chip |
 
-Still to come: taking the backup of the NAND.
+Still to come: restoring an image that has data where this machine now has a bad block.

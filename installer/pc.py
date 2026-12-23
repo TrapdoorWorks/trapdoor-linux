@@ -6,6 +6,8 @@
       ERASES THE WHOLE NAND of the machine the stick goes into.
   pc.py stick <system dir> <stick> --restore <image> [--bad <file>] [--erase]
       the same, to write a whole-chip image (4096 blocks of 2176-byte pages) back in place of installing.
+  pc.py stick <system dir> <stick> --backup
+      only save the machine's NAND to the stick. An install does that by itself before it erases.
   pc.py boot <system dir> [--fel <sunxi-fel>]
       start the installer on a machine that is in FEL mode. Writes nothing itself.
 
@@ -25,7 +27,13 @@ def stick(a):
     out = os.path.join(a.stick, 'trapdoor')
     os.makedirs(out, exist_ok=True)
     # an ERASE left over from an earlier run must not survive a run without --erase
-    if os.path.exists(os.path.join(out, 'ERASE')): os.remove(os.path.join(out, 'ERASE'))
+    for marker in ('ERASE', 'BACKUP'):
+        if os.path.exists(os.path.join(out, marker)): os.remove(os.path.join(out, marker))
+    if a.backup:
+        if a.restore or a.erase: sys.exit('--backup goes on its own')
+        open(os.path.join(out, 'BACKUP'), 'w').close()
+        print('%s is ready. The installer will only back up the NAND to the stick (600 MB free needed).' % out)
+        return
     stock = os.path.join(out, 'stock.raw')
     if a.restore:
         if os.path.getsize(a.restore) != 4096 * 64 * 2176: sys.exit('%s is not a whole-chip image of 2176-byte pages' % a.restore)
@@ -69,7 +77,7 @@ def main():
     s = p.add_subparsers(dest='command', required=True)
     c = s.add_parser('stick'); c.set_defaults(run=stick)
     c.add_argument('system'); c.add_argument('stick'); c.add_argument('--bad')
-    c.add_argument('--key'); c.add_argument('--erase', action='store_true'); c.add_argument('--restore')
+    c.add_argument('--key'); c.add_argument('--erase', action='store_true'); c.add_argument('--restore'); c.add_argument('--backup', action='store_true')
     c = s.add_parser('boot'); c.set_defaults(run=boot)
     c.add_argument('system'); c.add_argument('--fel', default='sunxi-fel')
     a = p.parse_args()

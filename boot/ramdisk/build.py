@@ -30,7 +30,7 @@ def main(modroot, busybox, nandko, out, init_file=None, tool=None):
             if m in deps and m not in need:
                 need.append(m)
                 for d in deps[m][1]: add(d)
-        for m in WANT + (['exfat'] if tool else []):
+        for m in WANT + (['exfat', 'nvmem_sunxi_sid'] if tool else []):
             add(m.replace('-', '_'))       # not in modules.dep: built into the kernel, or not built
         if 'thea_nand_blk' not in need: sys.exit('thea_nand_blk is missing')
         root = os.path.join(t, 'rd')
