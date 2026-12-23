@@ -22,6 +22,13 @@ the files the CI build packs as `system`. Nothing else has to be installed.
 To work without the menu (over a serial adapter): an empty file called `ERASE` in the folder says yes in advance, one
 called `BACKUP` makes a backup and stops.
 
+## What installing writes
+
+Linux comes as one file, `trapdoor.raw`: the whole NAND, the same kind of file as a backup. The build puts boot0, U-Boot,
+the startup image and the Linux file system in it at their usual places, and the installer writes it with the same restore
+it uses for backups. Bad blocks on the machine are dealt with while writing: the startup image and Linux move along to the
+next good block; boot0 and U-Boot have spare copies.
+
 ## The backup
 
 Before an install erases anything, the installer saves the whole NAND to the stick as `trapdoor/backup-<id>.raw`

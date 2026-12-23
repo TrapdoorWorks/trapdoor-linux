@@ -238,7 +238,7 @@ jobs:
       - name: Install tools
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends ca-certificates git python3 mtd-utils curl
+          apt-get install -y --no-install-recommends ca-certificates git python3 mtd-utils curl gcc libc6-dev linux-libc-dev
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
@@ -268,8 +268,8 @@ jobs:
         run: |
           mkdir -p out
           cp work/kernel/{Image,thea1200.dtb,thea_nand_blk.ko} in/initramfs.cpio.xz out/
-          cp in/installer.cpio.xz in/boot/{boot0-nand.raw,uboot-nand.raw,u-boot-fel.bin} out/
-          python3 boot/pack.py out/Image out/initramfs.cpio.xz out/thea1200.dtb out/boot.stream | tee pack.log
+          cp in/installer.cpio.xz in/boot/u-boot-fel.bin out/
+          python3 boot/pack.py out/Image out/initramfs.cpio.xz out/thea1200.dtb work/boot.stream | tee pack.log
           # the Linux file system, ready to write: the tree sits where the startup ramdisk looks for it
           sh rootfs/measure.sh work/finished "Root with the kernel's modules" > size.log
           mkdir -p work/image/roots
@@ -279,7 +279,13 @@ jobs:
           # the NAND's geometry: 2 KiB pages, 128 KiB blocks, 3580 of them for this area
           mkfs.ubifs -r work/image -m 2048 -e 126976 -c 3580 -x lzo -o work/root.ubifs
           printf '[data]\nmode=ubi\nimage=work/root.ubifs\nvol_id=0\nvol_type=dynamic\nvol_name=data\nvol_flags=autoresize\n' > work/ubinize.ini
-          ubinize -o out/trapdoor-root.ubi -m 2048 -p 128KiB -s 2048 work/ubinize.ini
+          ubinize -o work/trapdoor-root.ubi -m 2048 -p 128KiB -s 2048 work/ubinize.ini
+          # the one image: the whole NAND, the same kind of file as a backup, installed by the same restore
+          gcc -O2 -Wall -Werror -Ikernel/nand/ftl -o work/thea-install installer/thea-install.c kernel/nand/ftl/thea_nand.c
+          work/thea-install image out/trapdoor.raw in/boot/boot0-nand.raw in/boot/uboot-nand.raw work/boot.stream work/trapdoor-root.ubi
+          : > work/no-bad-blocks
+          work/thea-install --bad work/no-bad-blocks fits out/trapdoor.raw
+          (cd out && sha256sum trapdoor.raw > trapdoor.raw.sha256)
           cp installer/start.cmd installer/start.sh installer/THIRD-PARTY.txt out/
           # Zadig installs the Windows USB driver for FEL mode. Its official release, checked byte for byte
           curl -fsSL -o out/zadig-2.9.exe https://github.com/pbatard/libwdi/releases/download/v1.5.1/zadig-2.9.exe
@@ -287,13 +293,13 @@ jobs:
           sh installer/uenv.sh out
           (cd out && sha256sum * > SHA256SUMS && cat SHA256SUMS)
           {
-            echo "Startup image: $(sed 's/^out.boot.stream: //' pack.log)"
+            echo "Startup image: $(sed 's/^work.boot.stream: //' pack.log)"
             echo
             cat size.log
             echo
             echo "| | size |"
             echo "|---|---|"
-            for f in out/trapdoor-root.ubi out/Image out/initramfs.cpio.xz out/thea1200.dtb; do
+            for f in out/trapdoor.raw out/Image out/initramfs.cpio.xz out/thea1200.dtb; do
               echo "| ${f#out/} | $(du -h "$f" | cut -f1) |"
             done
           } | tee -a "$GITHUB_STEP_SUMMARY"

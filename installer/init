@@ -1,7 +1,7 @@
 #!/bin/busybox sh
 # Installer ramdisk, started from a PC over FEL (installer/start.cmd, start.sh). It reads the folder "trapdoor" on a USB stick and shows
 # a menu on the TV (thea-menu): back up the NAND to the stick, restore that backup or another whole-chip image (stock.raw),
-# or install Linux. Reports go to the screen, the serial port and trapdoor/install.log. Nothing is erased before a button has been
+# or install Linux (trapdoor.raw). Reports go to the screen, the serial port and trapdoor/install.log. Nothing is erased before a button has been
 # held down to say so. Before an install erases anything, the whole NAND is backed up to the stick.
 # Without the menu, for working over the serial port: a file called ERASE in the folder says yes in advance (restore if
 # there is a stock.raw, otherwise install), and one called BACKUP makes a backup and stops.
@@ -44,8 +44,6 @@ T=
 took() { [ -z "$T" ] || echo "(that took $(($(cut -d. -f1 /proc/uptime) - T)) s)"; T=; }
 step() { took; T=$(cut -d. -f1 /proc/uptime); echo; echo "== $*"; }
 fail() { echo; echo "FAILED: $*"; echo "nothing more will be written. Run the installer again from the PC."; return 1; }
-boot0_any() { ok=; for b in 0 2 4 6; do thea-install --bad $B raw $b $S/boot0-nand.raw && ok=1; done; [ -n "$ok" ]; }
-uboot_any() { ok=; for b in 480 496; do thea-install --bad $B raw $b $S/uboot-nand.raw && ok=1; done; [ -n "$ok" ]; }
 
 find_bad() {
   B=/tmp/bad
@@ -120,17 +118,16 @@ restore() {
   echo 1 > /sys/class/leds/thea1200:green:hdd/brightness 2>/dev/null
 }
 
+# Linux is one whole-chip image, trapdoor.raw, installed by the same restore as a backup
 install() {
-  step "checking the stick"
-  for f in boot0-nand.raw uboot-nand.raw boot.stream trapdoor-root.ubi SHA256SUMS; do
-    [ -f $S/$f ] || { fail "$f is missing"; return; }
-  done
-  (cd $S && sha256sum -c SHA256SUMS) || { fail "a file on the stick is damaged"; return; }
+  step "checking the stick (a few minutes)"
+  [ -f $S/trapdoor.raw ] || { fail "trapdoor.raw is missing"; return; }
+  [ "$(sha256sum $S/trapdoor.raw | cut -c1-64)" = "$(cut -c1-64 $S/trapdoor.raw.sha256 2>/dev/null)" ] ||
+    { fail "trapdoor.raw is damaged or has no checksum (trapdoor.raw.sha256)"; return; }
   [ -f $S/authorized_keys ] || echo "note: no authorized_keys, so nobody will be able to log in over the network"
   nand install=1 || { fail "the NAND driver did not start"; return; }
   find_bad || return
-  thea-install --bad $B check $S/boot.stream || { fail "the startup image"; return; }
-  thea-install --bad $B ubi-check $S/trapdoor-root.ubi || { fail "the Linux image"; return; }
+  thea-install --bad $B fits $S/trapdoor.raw || { fail "the image"; return; }
   take_backup || return                       # no backup, no erase
   took
 
@@ -138,36 +135,25 @@ install() {
 
   step "erasing the NAND"
   thea-install --bad $B wipe || { fail "erase"; return; }
-  step "writing U-Boot"
-  uboot_any || { fail "U-Boot could not be written"; return; }
-  step "writing the startup image"
-  thea-install --bad $B stream $S/boot.stream || { fail "startup image"; return; }
+  step "writing Linux (about ten minutes)"
+  thea-install --bad $B restore $S/trapdoor.raw || { fail "writing Linux"; return; }
 
-  step "writing Linux (a few minutes)"
-  # the driver keeps these in its table on the chip
-  list=$(grep -o "^[0-9]*" $B | tr '\n' , | sed 's/,$//')
-  rmmod thea_nand_blk && nand mtd=1 write=1 ${list:+bad=$list} || { fail "the NAND driver did not restart"; return; }
-  m=$(sed -n 's/^mtd\([0-9]*\):.*"thea_data"/\1/p' /proc/mtd)
-  [ -n "$m" ] || { fail "the NAND has no data area"; return; }
-  thea-install ubi-write /dev/mtd$m $S/trapdoor-root.ubi || { fail "writing Linux"; return; }
-
-  step "checking that Linux mounts"
-  modprobe lzo; modprobe lzo-rle 2>/dev/null
-  modprobe ubi mtd=thea_data,0,40 && modprobe ubifs || { fail "UBI"; return; }
-  mount -t ubifs -o noatime ubi0:data /rw || { fail "mount"; return; }
-  R=/rw/roots/trapdoor
   if [ -f $S/authorized_keys ]; then
+    step "adding your SSH key"
+    # the driver keeps the bad blocks in its table on the chip
+    list=$(grep -o "^[0-9]*" $B | tr '\n' , | sed 's/,$//')
+    rmmod thea_nand_blk && nand mtd=1 write=1 ${list:+bad=$list} || { fail "the NAND driver did not restart"; return; }
+    modprobe lzo; modprobe lzo-rle 2>/dev/null
+    modprobe ubi mtd=thea_data,0,40 && modprobe ubifs || { fail "UBI"; return; }
+    mount -t ubifs -o noatime ubi0:data /rw || { fail "mount"; return; }
+    R=/rw/roots/trapdoor
     mkdir -p $R/root/.ssh && cp $S/authorized_keys $R/root/.ssh/ && chmod 700 $R/root/.ssh && chmod 600 $R/root/.ssh/authorized_keys
     line=$(grep '^guru:' $R/etc/passwd) && {
       h=$R/home/guru/.ssh; mkdir -p $h && cp $S/authorized_keys $h/ && chmod 700 $h && chmod 600 $h/authorized_keys
       chown -R $(echo "$line" | cut -d: -f3):$(echo "$line" | cut -d: -f4) $h; }
+    umount /rw || { fail "unmount"; return; }
+    rmmod ubifs; rmmod ubi
   fi
-  df -h /rw; umount /rw || { fail "unmount"; return; }
-
-  # last, so that a machine whose install stopped earlier still falls back to FEL
-  step "writing boot0"
-  rmmod ubifs; rmmod ubi; rmmod thea_nand_blk && nand install=1 || { fail "the NAND driver did not restart"; return; }
-  boot0_any || { fail "boot0 could not be written"; return; }
   took
   echo; echo "DONE. Remove the stick, unplug the power, plug it in again and press the power button."
   echo 1 > /sys/class/leds/thea1200:green:hdd/brightness 2>/dev/null
@@ -186,7 +172,7 @@ else
     mine=$(my_backup)
     [ -f $S/$mine ] && set -- "$@" "Restore your backup"
     [ -f $S/stock.raw ] && set -- "$@" "Restore the image stock.raw"
-    [ -f $S/trapdoor-root.ubi ] && set -- "$@" "Install Linux"
+    [ -f $S/trapdoor.raw ] && set -- "$@" "Install Linux"
     set -- "$@" "Finished"
     thea-menu --out /dev/tty1 --scene /scene.raw "What would you like to do?" "$@"
     n=$?
