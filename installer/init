@@ -234,17 +234,19 @@ carry_over() {   # <old root> <new root>
 }
 
 update() {
-  step "checking the Linux image"
+  step "checking the update"
   img=$LINUX
   [ -f "$S/$img" ] || { fail "there is no $img on the stick"; return; }
   [ "$(sha256sum $S/$img | cut -c1-64)" = "$(cut -c1-64 $S/$img.sha256 2>/dev/null)" ] ||
     { fail "$img is damaged or has no checksum ($img.sha256)"; return; }
-  set -- $(thea-install payload $S/$img) || { fail "the image"; return; }
-  [ $# = 2 ] || { fail "this image can only be installed, not used to update"; return; }
-  off=$1; len=$2
+  # the update is one file: a squashfs with the system, the splash and the kernel's startup image
+  modprobe squashfs 2>/dev/null
+  mkdir -p /new
+  L=$(losetup -f) && losetup -r $L $S/$img 2>/dev/null && mount -t squashfs -o ro $L /new || { fail "$img would not open"; return; }
+  [ -f /new/boot.stream ] || { fail "$img is not a Trapdoor update"; return; }
   nand install=1 || { fail "the NAND driver did not start"; return; }
   find_bad || return
-  thea-install --bad $B check-kernel $S/$img || { fail "the image"; return; }
+  thea-install --bad $B check /new/boot.stream || { fail "the new kernel does not fit"; return; }
   attach_data || return
   old=$(cat /rw/roots/selected 2>/dev/null)
   [ -n "$old" ] && [ -f /rw/roots/$old/etc/inittab ] ||
@@ -256,29 +258,24 @@ update() {
 
   step "making room"
   for d in /rw/roots/*/; do d=${d%/}; [ "${d##*/}" = "$old" ] || rm -rf "$d"; done
-  modprobe squashfs 2>/dev/null
-  mkdir -p /new
-  L=$(losetup -f) && losetup -r -o $off $L $S/$img 2>/dev/null && mount -t squashfs -o ro $L /new ||
-    { detach_data; fail "the new system in $img would not open"; return; }
-  v=${img#trapdoor-}; v=${v%.raw}; new=trapdoor-$v; i=2
+  v=${img#trapdoor-}; v=${v%.update}; new=trapdoor-$v; i=2
   while [ -e /rw/roots/$new ]; do new=trapdoor-$v-$i; i=$((i + 1)); done
   R=/rw/roots/$new
 
   step "copying the new system"
   { thea-install merge /new/roots/trapdoor /rw/roots/$old $R && carry_over /rw/roots/$old $R && add_keys $R; } ||
-    { rm -rf $R; umount /new; losetup -d $L; detach_data; fail "not enough room on the NAND for both: your system is unchanged"; return; }
+    { rm -rf $R; detach_data; fail "not enough room on the NAND for both: your system is unchanged"; return; }
   # the kernel is new for both systems, so the old one gets its modules too, or going back would find none
   for m in $R/usr/lib/modules/*; do
     rm -rf /rw/roots/$old/usr/lib/modules/${m##*/} && cp -al $m /rw/roots/$old/usr/lib/modules/ || { fail "copying the modules"; return; }
   done
   mkdir -p /rw/splash
   for f in /new/splash/*; do cp "$f" /rw/splash/.new && chmod 755 /rw/splash/.new && mv /rw/splash/.new /rw/splash/${f##*/}; done
-  umount /new; losetup -d $L
   detach_data || return
 
   step "writing the new kernel"
   rmmod thea_nand_blk; nand install=1 || { fail "the NAND driver did not restart"; return; }
-  thea-install --bad $B kernel $S/$img || { fail "writing the kernel"; return; }
+  thea-install --bad $B stream /new/boot.stream || { fail "writing the kernel"; return; }
 
   step "switching over"
   attach_data || return
@@ -373,6 +370,12 @@ copy_files() {
   umount /sq 2>/dev/null; umount /stock 2>/dev/null; rmmod thea_nand_blk 2>/dev/null
 }
 
+update_files() {
+  L=
+  update
+  umount /new 2>/dev/null; [ -z "$L" ] || losetup -d $L 2>/dev/null
+}
+
 # run <job> <what to call it> <warning>: everything it says goes to the log and the serial port, and the TV shows how far it is
 run() {
   { echo "trapdoor $V"; $1; } 2>&1 | tee -a $S/install.log /dev/ttyS0 |
@@ -391,11 +394,11 @@ else
     # only what the stick can do is offered
     set -- "Back up this machine"
     [ -n "$(backups)" ] || [ -f $S/stock.raw ] && set -- "$@" "Restore a backup"
+    for f in $S/trapdoor-*.update; do
+      [ -f "$f" ] && { f=${f##*/trapdoor-}; set -- "$@" "Update Linux ${f%.update}"; }
+    done
     for f in $S/trapdoor-*.raw; do
-      [ -f "$f" ] || continue
-      # an image that carries its files as well can update a machine in place
-      thea-install payload "$f" >/dev/null 2>&1 && { u=${f##*/trapdoor-}; set -- "$@" "Update Linux ${u%.raw}"; }
-      f=${f##*/trapdoor-}; set -- "$@" "Install Linux ${f%.raw}"
+      [ -f "$f" ] && { f=${f##*/trapdoor-}; set -- "$@" "Install Linux ${f%.raw}"; }
     done
     set -- "$@" "Copy my Kickstarts and disks" "Finished"
     thea-menu --out /dev/tty1 --scene /scene.raw "Trapdoor $V. What would you like to do?" "$@"
@@ -413,7 +416,7 @@ else
         run copy_files "$copying" "$unchanged" ;;
       Copy*) run copy_files "$copying" "$unchanged" ;;
       Restore*) choose_backup || continue; run restore "$restoring" "$keep" ;;
-      Update*) LINUX=trapdoor-${chosen#Update Linux }.raw; run update "Updating Linux" "$keep" ;;
+      Update*) LINUX=trapdoor-${chosen#Update Linux }.update; run update_files "Updating Linux" "$keep" ;;
       Install*) LINUX=trapdoor-${chosen#Install Linux }.raw; run install "$installing" "$keep" ;;
       *) break ;;
     esac

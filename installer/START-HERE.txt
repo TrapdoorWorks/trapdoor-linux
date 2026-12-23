@@ -5,12 +5,13 @@ YOU NEED
   A PC, a USB A-to-A cable, an exFAT or FAT32 USB stick with 600 MB free, an HDMI screen, a mouse, gamepad or
   keyboard, and the machine's case open to reach the FEL button.
 
-THE TWO DOWNLOADS
+THE DOWNLOADS
   ...-pc      Unzip it on the PC. It is all you need for backup and restore. Keep its folders together:
                 windows\   to start from a Windows PC
                 linux\     to start from a Linux PC or a Mac
                 boot\      what both of them send to the machine
   ...-stick   ONLY to install Linux. Unzip it onto the USB stick: it holds trapdoor\ with trapdoor-<version>.raw.
+  ...-update  ONLY to update a machine that already runs Trapdoor. Unzip it onto the USB stick in the same way.
 
 ONCE, ON A WINDOWS PC
   With the machine in FEL mode run windows\Drivers\zadig-2.9.exe, pick the device with USB ID 1F3A EFE8 and install
@@ -54,7 +55,7 @@ IF YOU PLAN ON INSTALLING LINUX
 
 IF YOU HAVE TRAPDOOR LINUX AND WANT A NEWER ONE
   Nothing is erased. UPDATING HAS NOT YET BEEN TRIED ON A REAL MACHINE.
-  1. Put the new trapdoor-<version>.raw and its .sha256 in the stick's trapdoor folder.
+  1. Unzip the update download onto the stick: it holds trapdoor\ with trapdoor-<version>.update.
   2. Start the installer and choose "Update Linux". Hold the button on "Yes" for three seconds.
   3. Remove the stick, unplug, plug in, wait for the floppy light to stay on, then press the power button.
   Your users, passwords and the files under /home and /root are kept. Programs you added with apt are not. If the new

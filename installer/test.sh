@@ -150,22 +150,7 @@ printf '0\n2\n4\n6\n' > "$W/bad4"
 "$W/thea-install" --bad "$W/bad4" --chip "$W/chip" fits "$W/one" && fail "installed with no block for boot0"
 printf '482\n498\n' > "$W/bad4"
 "$W/thea-install" --bad "$W/bad4" --chip "$W/chip" fits "$W/one" && fail "installed with no whole U-Boot"
-# the same image carrying its files too: still restores, gives them back, and its kernel can be written on its own
-head -c 300001 /dev/urandom > "$W/files"
-"$W/thea-install" payload "$W/one" 2>/dev/null && fail "found files in an image without any"
-"$W/thea-install" image "$W/two" "$W/boot0.raw" "$W/uboot.raw" "$W/boot.stream" "$W/linux.ubi" "$W/files" > /dev/null || fail "no image with files"
-read -r off len <<< "$("$W/thea-install" payload "$W/two")"
-[ "$off $len" = "$((4096 * B)) 300001" ] || fail "the files are at $off $len"
-cmp <(tail -c +$((off + 1)) "$W/two" | head -c $len) "$W/files" || fail "the files changed on the way"
-: > "$W/bad5"; head -c $((4096 * B)) /dev/zero | tr '\0' '\377' > "$W/chip"
-"$W/thea-install" --bad "$W/bad5" --chip "$W/chip" restore "$W/two" > /dev/null || fail "an image with files was not restored"
-same 64 64; same 512 512
-echo 66 > "$W/bad5"; head -c $((4096 * B)) /dev/zero | tr '\0' '\377' > "$W/chip"; cp "$W/chip" "$W/chip2"
-"$W/thea-install" --bad "$W/bad5" --chip "$W/chip" check-kernel "$W/two" > /dev/null || fail "check-kernel"
-"$W/thea-install" --bad "$W/bad5" --chip "$W/chip" kernel "$W/two" > /dev/null || fail "kernel"
-"$W/thea-install" --bad "$W/bad5" --chip "$W/chip2" stream "$W/boot.stream" > /dev/null
-cmp "$W/chip" "$W/chip2" || fail "the kernel from the image differs from the stream it was made of"
-rm -f "$W/linux.ubi" "$W/boot0.raw" "$W/uboot.raw" "$W/one" "$W/two" "$W/files" "$W/chip" "$W/chip2"
+rm -f "$W/linux.ubi" "$W/boot0.raw" "$W/uboot.raw" "$W/one" "$W/chip"
 
 # an update: the new system beside the old, sharing what is unchanged; your files and accounts come across
 O=$W/up/old N=$W/up/new D=$W/up/dest

@@ -10,14 +10,8 @@
  *   thea-install [options] backup <chip image>     read the whole chip into a new image, bit errors corrected
  *   thea-install [options] fits <chip image>       can this whole-chip image be restored here? writes nothing
  *   thea-install [options] restore <chip image>    write it to the (wiped) chip, every block verified, boot0 last
- *   thea-install image <out> <boot0> <u-boot> <boot.stream> <ubi image> [files]   put the one image together (by the build)
- *
- * For updating a machine without erasing it, the image may carry the same Linux once more, as a squashfs behind the chip's
- * data: <files>, then "THEAROOT" and its length.
- *   thea-install payload <chip image>         where that is in the file: "offset length"
- *   thea-install check-kernel <chip image>    would the image's kernel and startup files fit here? writes nothing
- *   thea-install kernel <chip image>          write only those
- *   thea-install merge <new> <old> <dest>     make <dest> a copy of <new>, sharing the files that <old> already has
+ *   thea-install image <out> <boot0> <u-boot> <boot.stream> <ubi image>   put the one image together (by the build)
+ *   thea-install merge <new> <old> <dest>     for an update: make <dest> a copy of <new>, sharing what <old> already has
  *
  * A chip image is 4096 blocks of raw 2176-byte pages. Blocks that are all zeros in it (bad where it was taken) or all
  * 0xFF are not written. Data the image has for a block that is bad here moves to a spare one.
@@ -190,18 +184,12 @@ static int put(unsigned b, const uint8_t *raw)
 
 /* the whole stream, read and checked */
 static uint8_t stream[(END - FIRST) * PER_BLOCK + 1];
-static size_t check_stream(size_t total);
 static size_t load_stream(const char *file)
 {
 	FILE *f = fopen(file, "rb");
 	if (!f) die("cannot open the startup image");
 	size_t total = fread(stream, 1, sizeof stream, f);
 	fclose(f);
-	return check_stream(total);
-}
-
-static size_t check_stream(size_t total)
-{
 	if (total > (END - FIRST) * PER_BLOCK) die("the startup image is larger than the startup area");
 	if (total <= CHUNK || memcmp(stream, "THEABOOT", 8) || le32(stream + 8) != 1 || le32(stream + 16) != total)
 		die("not a startup image, or cut short");
@@ -295,23 +283,11 @@ static int kind(const uint8_t *raw)
 	return z == BLOCK_RAW ? ZEROS : DATA;
 }
 
-#define CHIP_BYTES ((off_t)BLOCKS * BLOCK_RAW)
-
-/* the length of the files carried behind the chip's data, or 0 */
-static uint64_t payload_length(FILE *f)
-{
-	uint8_t t[16];
-	uint64_t n = 0;
-	if (fseeko(f, -16, SEEK_END) || ftello(f) < CHIP_BYTES || fread(t, 1, 16, f) != 16 || memcmp(t, "THEAROOT", 8)) return 0;
-	for (int i = 7; i >= 0; i--) n = n << 8 | t[8 + i];
-	return !fseeko(f, 0, SEEK_END) && (uint64_t)(ftello(f) - CHIP_BYTES - 16) == n ? n : 0;
-}
-
 static FILE *open_image(const char *file)
 {
 	FILE *f = fopen(file, "rb");
 	if (!f) die("cannot open the image");
-	if (fseeko(f, 0, SEEK_END) || (ftello(f) != CHIP_BYTES && !payload_length(f)) || fseeko(f, 0, SEEK_SET))
+	if (fseeko(f, 0, SEEK_END) || ftello(f) != (off_t)BLOCKS * BLOCK_RAW || fseeko(f, 0, SEEK_SET))
 		die("not a whole-chip image of 2176-byte pages");
 	return f;
 }
@@ -697,7 +673,7 @@ static size_t load_pages(const char *file, uint8_t *to, size_t room, const char 
 	return len;
 }
 
-static void image(const char *out, const char *boot0, const char *uboot, const char *start, const char *ubi, const char *files)
+static void image(const char *out, const char *boot0, const char *uboot, const char *start, const char *ubi)
 {
 	static uint8_t b0[BLOCK_RAW + 1], ub[16 * BLOCK_RAW + 1], raw[BLOCK_RAW], data[PEB];
 	size_t b0len = load_pages(boot0, b0, BLOCK_RAW, "boot0 is missing or not a page image");
@@ -731,20 +707,6 @@ static void image(const char *out, const char *boot0, const char *uboot, const c
 		}
 		if (fwrite(raw, 1, sizeof raw, f) != sizeof raw) die("cannot write the image: is there room?");
 	}
-	if (files) {
-		FILE *p = fopen(files, "rb");
-		uint64_t n = 0;
-		size_t got;
-		if (!p) die("cannot open the files to carry");
-		while ((got = fread(raw, 1, sizeof raw, p)) > 0) {
-			if (fwrite(raw, 1, got, f) != got) die("cannot write the image: is there room?");
-			n += got;
-		}
-		fclose(p);
-		uint8_t t[16] = "THEAROOT";
-		for (int i = 0; i < 8; i++) t[8 + i] = n >> (8 * i);
-		if (!n || fwrite(t, 1, 16, f) != 16) die("cannot write the image: is there room?");
-	}
 	if (fclose(f)) die("cannot write the image");
 	fclose(u);
 	printf("%s: boot0, U-Boot, %u blocks of startup image, %u of Linux\n", out, seqs, pebs);
@@ -765,25 +727,6 @@ static void squashfs_list(const char *file)
 		for (int k = 7; k >= 0; k--) used = used << 8 | d[i + 40 + k];
 		if (used >= 96 && used <= len - i) printf("%zu %llu\n", i, used);
 	}
-}
-
-/* The startup stream an image holds: the blocks from FIRST that are tagged as such, 1 KiB a page. */
-static size_t image_stream(const char *file)
-{
-	static uint8_t raw[BLOCK_RAW], plain[THEA_RAW176];
-	FILE *f = open_image(file);
-	size_t total = 0;
-	for (unsigned b = FIRST; b < END; b++) {
-		image_block(f, b, raw);
-		if (kind(raw) != DATA || thea_page_decode176(raw, 0, plain) < 0 || plain[THEA_DATA_SIZE + 1] != 0x54) break;
-		for (unsigned p = 0; p < PPB; p++, total += CHUNK) {
-			if (thea_page_decode176(raw + p * THEA_RAW176, p, plain) < 0) die("the image's startup files are damaged");
-			memcpy(stream + total, plain, CHUNK);
-		}
-	}
-	fclose(f);
-	if (total <= CHUNK || le32(stream + 16) > total) die("the image has no startup files");
-	return check_stream(le32(stream + 16));
 }
 
 /* ---------------------------------------------------------------- an update beside the system that is there */
@@ -865,21 +808,10 @@ int main(int argc, char **argv)
 	setvbuf(stdout, NULL, _IOLBF, 0);
 
 	if (!strcmp(cmd, "squashfs") && n == 2) { squashfs_list(argv[i + 1]); return 0; }
-	if (!strcmp(cmd, "image") && (n == 6 || n == 7)) {
-		thea_nand_init();
-		image(argv[i + 1], argv[i + 2], argv[i + 3], argv[i + 4], argv[i + 5], n == 7 ? argv[i + 6] : NULL);
-		return 0;
-	}
+	if (!strcmp(cmd, "image") && n == 6) { thea_nand_init(); image(argv[i + 1], argv[i + 2], argv[i + 3], argv[i + 4], argv[i + 5]); return 0; }
 	if (!strcmp(cmd, "merge") && n == 4) {
 		merge(argv[i + 1], argv[i + 2], argv[i + 3], "");
 		printf("%llu files unchanged and shared, %llu MB of new ones\n", shared, copied / 1000000);
-		return 0;
-	}
-	if (!strcmp(cmd, "payload") && n == 2) {
-		FILE *f = open_image(argv[i + 1]);
-		unsigned long long len = payload_length(f);
-		if (!len) die("this image can only be installed, not used to update");
-		printf("%llu %llu\n", (unsigned long long)CHIP_BYTES, len);
 		return 0;
 	}
 	if (!strcmp(cmd, "scan") && n == 2) {
@@ -891,14 +823,11 @@ int main(int argc, char **argv)
 	}
 	if (!((!strcmp(cmd, "check") && n == 2) || (!strcmp(cmd, "wipe") && n == 1) ||
 	      (!strcmp(cmd, "raw") && n == 3) || (!strcmp(cmd, "stream") && n == 2) ||
-	      (!strcmp(cmd, "fits") && n == 2) || (!strcmp(cmd, "backup") && n == 2) || (!strcmp(cmd, "restore") && n == 2) ||
-	      (!strcmp(cmd, "kernel") && n == 2) || (!strcmp(cmd, "check-kernel") && n == 2)))
+	      (!strcmp(cmd, "fits") && n == 2) || (!strcmp(cmd, "backup") && n == 2) || (!strcmp(cmd, "restore") && n == 2)))
 		die("usage: thea-install [--bad <file>] [--chip <file>] scan|check|wipe|raw|stream|backup|fits|restore|image ...");
 	load_bad();
 	thea_nand_init();
 	if (!strcmp(cmd, "check")) { load_stream(argv[i + 1]); return 0; }
-	if (!strcmp(cmd, "check-kernel")) { image_stream(argv[i + 1]); return 0; }
-	if (!strcmp(cmd, "kernel")) { size_t total = image_stream(argv[i + 1]); open_chip(); write_stream(total); return 0; }
 	if (!strcmp(cmd, "stream")) { size_t total = load_stream(argv[i + 1]); open_chip(); write_stream(total); return 0; }
 	if (!strcmp(cmd, "fits")) { FILE *f = open_image(argv[i + 1]); fit(f); puts(fits_line); return 0; }
 	open_chip();

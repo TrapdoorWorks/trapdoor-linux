@@ -347,7 +347,7 @@ jobs:
 
       - name: Pack the results
         run: |
-          # two downloads: what stays on the PC (out/pc) and what goes on the stick (out/stick)
+          # three downloads: what stays on the PC (out/pc), the image to install (out/stick) and the update (out/update)
           C=out/pc/boot W=out/pc/windows L=out/pc/linux
           mkdir -p $C $W/Drivers $L out/stick/trapdoor work
           cp work/kernel/{Image,thea1200.dtb} in/installer.cpio.xz in/boot/u-boot-fel.bin $C/
@@ -373,12 +373,16 @@ jobs:
           # the one image: the whole NAND, the same kind of file as a backup, installed by the same restore
           gcc -O2 -Wall -Werror -Ikernel/nand/ftl -o work/thea-install installer/thea-install.c kernel/nand/ftl/thea_nand.c
           IMG=trapdoor-${VERSION/+/-}.raw
-          # the same files once more, for updating a machine without erasing it
-          mksquashfs work/image work/files.sqfs -noappend -comp gzip -no-xattrs -no-progress
-          work/thea-install image out/stick/trapdoor/$IMG in/boot/boot0-nand.raw in/boot/uboot-nand.raw work/boot.stream work/trapdoor-root.ubi work/files.sqfs
+          work/thea-install image out/stick/trapdoor/$IMG in/boot/boot0-nand.raw in/boot/uboot-nand.raw work/boot.stream work/trapdoor-root.ubi
           : > work/no-bad-blocks
           work/thea-install --bad work/no-bad-blocks fits out/stick/trapdoor/$IMG
           (cd out/stick/trapdoor && sha256sum $IMG > $IMG.sha256)
+          # the update, its own download: the same system and splash with the kernel's startup image, as one squashfs
+          mkdir -p out/update/trapdoor
+          cp work/boot.stream work/image/boot.stream
+          UPD=trapdoor-${VERSION/+/-}.update
+          mksquashfs work/image out/update/trapdoor/$UPD -noappend -comp gzip -no-xattrs -no-progress
+          (cd out/update/trapdoor && sha256sum $UPD > $UPD.sha256)
           cp installer/THIRD-PARTY.txt out/pc/
           sed "s/@@VERSION@@/$VERSION/" installer/START-HERE.txt > out/pc/START-HERE.txt
           # Zadig installs the Windows USB driver for FEL mode. Its official release, checked byte for byte
@@ -395,7 +399,7 @@ jobs:
             echo
             echo "| | size |"
             echo "|---|---|"
-            for f in out/stick/trapdoor/$IMG $C/Image $C/installer.cpio.xz; do
+            for f in out/stick/trapdoor/$IMG out/update/trapdoor/$UPD $C/Image $C/installer.cpio.xz; do
               echo "| ${f#out/} | $(du -h "$f" | cut -f1) |"
             done
           } | tee -a "$GITHUB_STEP_SUMMARY"
@@ -413,6 +417,13 @@ jobs:
           path: out/stick/
           if-no-files-found: error
           compression-level: 6      # the image is mostly blank space past what is written
+          retention-days: 14
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.version.outputs.name }}-update
+          path: out/update/
+          if-no-files-found: error
+          compression-level: 0      # compressed already
           retention-days: 14
 
   # the pieces the jobs hand to each other are of no use once the download exists; after a failure they stay, so that
@@ -450,6 +461,10 @@ jobs:
         with:
           name: ${{ needs.image.outputs.name }}-stick
           path: stick
+      - uses: actions/download-artifact@v8
+        with:
+          name: ${{ needs.image.outputs.name }}-update
+          path: update
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
@@ -458,5 +473,6 @@ jobs:
           v=$(cat VERSION)
           (cd pc && zip -r "../trapdoor-$v-pc.zip" .)
           (cd stick && zip -r "../trapdoor-$v-stick.zip" .)
-          gh release create "$GITHUB_REF_NAME" "trapdoor-$v-pc.zip" "trapdoor-$v-stick.zip" --repo "$GITHUB_REPOSITORY" --title "Trapdoor Linux $(cat VERSION)" \
-            --notes "Unzip the pc file on your computer and read START-HERE.txt. Unzip the stick file onto a USB stick."
+          (cd update && zip -r "../trapdoor-$v-update.zip" .)
+          gh release create "$GITHUB_REF_NAME" "trapdoor-$v-pc.zip" "trapdoor-$v-stick.zip" "trapdoor-$v-update.zip" --repo "$GITHUB_REPOSITORY" --title "Trapdoor Linux $(cat VERSION)" \
+            --notes "Unzip the pc file on your computer and read START-HERE.txt. To install, unzip the stick file onto a USB stick; to update a machine that already runs Trapdoor, the update file."
