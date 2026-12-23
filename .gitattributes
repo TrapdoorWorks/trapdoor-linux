@@ -1,0 +1,3 @@
+# scripts and patches run on Linux: keep their line endings
+* text=auto eol=lf
+*.ps1 text eol=crlf

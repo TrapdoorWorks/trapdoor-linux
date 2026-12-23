@@ -1,0 +1,28 @@
+# never commit vendor or private material
+*.rom
+*.img
+*.bin
+*.raw
+*.raw176
+*.adf
+*.hdf
+*.vhd
+*.lha
+*.psf
+dumps/
+keys/
+*.pem
+authorized_keys
+wifi.txt
+
+# build output
+build/
+out/
+*.o
+*.ko
+*.cmd
+*.mod
+*.mod.c
+Module.symvers
+modules.order
+*.stream
