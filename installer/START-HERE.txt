@@ -24,22 +24,33 @@ STARTING THE INSTALLER (used by everything below)
   3. On the PC, run windows\start.cmd, or in a terminal: sudo sh linux/start.sh (Mac: sh linux/start.sh).
   A menu appears on the machine's screen.
 
-BACK UP
-  Choose "Back up this machine". Nothing on the machine is changed. Wait for DONE (several minutes), then "Finished".
-  Move the stick to the PC and COPY trapdoor\backup-....raw and the files with the same name somewhere safe. It is
-  this machine's own: do not share it.
+IF YOU PLAN ON BACKING UP
+  On the stick: a folder called trapdoor, and 600 MB free. Nothing on the machine is changed.
+  1. Start the installer and choose "Back up this machine".
+  2. Wait for DONE (several minutes), then choose "Finished", remove the stick and unplug.
+  3. On the PC, COPY every file starting with backup- from the stick's trapdoor folder to somewhere safe. They are this
+     machine's own, with its software and licences: do not share them.
 
-RESTORE YOUR BACKUP
-  With the backup files in the stick's trapdoor folder, choose "Restore your backup". To erase, hold the button on
-  "Yes" for three seconds. Do not unplug until it says DONE. Then remove the stick, unplug, plug in, press power.
+IF YOU PLAN ON RESTORING
+  On the stick: backup-....raw and backup-....raw.sha256 in the trapdoor folder. It ERASES the machine and writes your
+  backup to it, about ten minutes.
+  1. Start the installer and choose "Restore your backup". It is offered only for a backup made on this machine.
+     It checks the file and that it fits before anything is erased.
+  2. To erase, hold the button on "Yes" for three seconds. Do not unplug until it says DONE.
+  3. Remove the stick, unplug, plug in, press the power button.
 
-INSTALL LINUX (optional)
+IF YOU PLAN ON INSTALLING LINUX
   It ERASES the machine. INSTALLING HAS NOT YET BEEN TRIED ON A REAL MACHINE; backup and restore have.
-  Unzip the stick download onto the stick, start the installer and choose "Install Linux". It backs the machine up
-  first if you have not, and checks that backup. Copy the backup to the PC afterwards as above.
-  The Amiga starts by itself. Put your own Kickstart ROMs on a stick in THEA1200\Kickstarts.
-  Leave Amiberry to get a command line on the screen. To set a password for the everyday user: passwd guru
-  For login over the network, put your SSH public key in trapdoor\ as authorized_keys before installing.
+  On the stick: the stick download unzipped (trapdoor\ with trapdoor-<version>.raw), and another 600 MB free for the
+  backup.
+  1. For login over the network, put your SSH public key in trapdoor\ as authorized_keys.
+  2. Start the installer and choose "Install Linux". It backs the machine up first if the stick has no backup of it,
+     and checks that backup.
+  3. To erase, hold the button on "Yes" for three seconds. Do not unplug until it says DONE.
+  4. Remove the stick, unplug, plug in, press the power button. The Amiga starts by itself.
+  5. Copy the backup files from the stick to the PC, as above. They are your way back.
+  Put your own Kickstart ROMs on a stick in THEA1200\Kickstarts. Leave Amiberry to get a command line on the screen.
+  To set a password for the everyday user: passwd guru
 
 IF SOMETHING GOES WRONG
   The machine can always be put back in FEL mode with the button, whatever is on it. Send trapdoor\install.log.

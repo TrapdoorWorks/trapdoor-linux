@@ -9,8 +9,29 @@ if [ "$(uname -sm)" = "Linux x86_64" ] && [ -f "$here/sunxi-fel" ]; then
   fel=$here/sunxi-fel
 fi
 command -v "$fel" >/dev/null || { echo "install sunxi-tools first"; exit 1; }
-echo "Put the stick in the machine and connect its screen. Then put it in FEL mode:"
-echo "hold the FEL button and plug the USB cable into this computer."
+cat <<'TEXT'
+GET THE STICK READY for what you plan to do:
+
+BACK UP        Changes nothing on the machine. A few minutes.
+  On the stick:  a folder called trapdoor, and 600 MB free.
+  Afterwards:    copy the backup-... files from that folder to your PC.
+
+RESTORE        ERASES the machine, then puts your backup back.
+  On the stick:  your backup-....raw and .sha256 files in the trapdoor folder.
+  Only the backup made on this machine is offered.
+
+INSTALL LINUX  ERASES the machine. Not yet tried on a real machine.
+  On the stick:  the stick download unzipped, and another 600 MB free.
+  It backs the machine up first if the stick has no backup of it.
+
+THEN:
+  1. Put the stick in the machine, with a screen and a mouse, pad or keyboard.
+     Leave any serial adapter off.
+  2. With the machine unplugged, hold its FEL button and plug the USB cable
+     into this computer, then plug in USB-C power.
+  3. Press Enter here. A menu appears on the machine's screen.
+
+TEXT
 printf 'Press Enter when it is ready. '; read -r _
 if "$fel" -v -p uboot u-boot-fel.bin write 0x44000000 Image write 0x4c000000 installer.cpio.xz \
      write 0x4fa00000 thea1200.dtb write 0x43100000 uEnv.txt; then
