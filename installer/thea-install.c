@@ -30,6 +30,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <time.h>
 #include <unistd.h>
 #include "thea_mark.h"
 #include "thea_nand.h"
@@ -52,6 +53,24 @@ static const char *bad_file, *chip;
 static int rfd = -1, wfd = -1;
 
 static void die(const char *what) { fprintf(stderr, "FAIL: %s\n", what); exit(1); }
+
+/* seconds, for the timings in the log: they say where a slow run spends its time */
+static double now(void)
+{
+	struct timespec t;
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	return t.tv_sec + t.tv_nsec / 1e9;
+}
+
+/* after every 256th block: how far, and how long those 256 took */
+static void progress(const char *what, unsigned b, double *since)
+{
+	if (b % 256 != 255) return;
+	double t = now();
+	printf("%s: %u of %u blocks (%.0f s)\n", what, b + 1, BLOCKS, t - *since);
+	fflush(stdout);
+	*since = t;
+}
 
 static uint32_t crc32_of(const uint8_t *p, size_t n)
 {
@@ -235,13 +254,15 @@ static void write_raw(unsigned first, const char *file)
 static void wipe(void)
 {
 	unsigned done = 0, skipped = 0, failed = 0;
+	double start = now(), since = start;
 	/* block 0 goes first: without a boot0 the machine falls back to FEL, so a stopped install can always be run again */
 	for (unsigned b = 0; b < BLOCKS; b++) {
 		if (bad[b]) { skipped++; continue; }
 		if (erase(b)) { remember_bad(b); failed++; } else done++;
-		if (b % 256 == 255) { printf("erasing: %u of %u blocks\n", b + 1, BLOCKS); fflush(stdout); }
+		progress("erasing", b, &since);
 	}
 	printf("erased %u blocks, left %u bad ones alone, %u failed\n", done, skipped, failed);
+	printf("time: %.0f s erasing\n", now() - start);
 }
 
 /* what a block of a chip image holds */
@@ -295,6 +316,8 @@ static void copies_left(const uint8_t *has, unsigned first, unsigned size, unsig
 	printf("no whole copy of %s is left on good blocks\n", what);
 	die("this image cannot be restored on this machine");
 }
+
+static char fits_line[100];
 
 static void fit(FILE *f)
 {
@@ -353,7 +376,7 @@ static void fit(FILE *f)
 		moved++;
 	}
 	for (unsigned b = 0; b < BLOCKS; b++) data += source[b] != NONE;
-	printf("the image fits: %u blocks to write%s\n", data, moved ? ", some moved around bad blocks" : "");
+	snprintf(fits_line, sizeof fits_line, "the image fits: %u blocks to write%s", data, moved ? ", some moved around bad blocks" : "");
 }
 
 /* a block that is bad here without carrying a mark gets one, so that the restored system leaves it alone */
@@ -382,17 +405,27 @@ static int close_to(unsigned b, const uint8_t *want, unsigned limit)
 	return 1;
 }
 
+static double t_stick, t_write, t_verify;       /* where a restore spends its time */
+
 static int restore_block(FILE *f, unsigned b)
 {
 	static uint8_t raw[BLOCK_RAW];
 	if (source[b] == NONE) return 0;                  /* the wipe left it erased */
+	double t0 = now();
 	image_block(f, source[b], raw);
+	t_stick += now() - t0;
 	if (marked(b)) { printf("block %u is marked bad: not written\n", b); return -1; }
 	/* blank pages of an erased block can show a stray bit: allow that much before writing again */
 	for (int t = 0; t < TRIES; t++) {
-		if (write_block(b, raw)) continue;
-		if (close_to(b, raw, 0)) return 0;
-		if (close_to(b, raw, WEAK)) { printf("block %u: written, with a weak bit the error correction covers\n", b); return 0; }
+		double t1 = now();
+		int failed = write_block(b, raw);
+		double t2 = now();
+		t_write += t2 - t1;
+		if (failed) continue;
+		int exact = close_to(b, raw, 0), near = exact || close_to(b, raw, WEAK);
+		t_verify += now() - t2;
+		if (exact) return 0;
+		if (near) { printf("block %u: written, with a weak bit the error correction covers\n", b); return 0; }
 	}
 	printf("block %u does not take the image's data\n", b);
 	return -1;
@@ -401,17 +434,19 @@ static int restore_block(FILE *f, unsigned b)
 static void restore(FILE *f)
 {
 	unsigned failed = 0;
+	double start = now(), since = start;
 	/* blocks 0..7 hold boot0 and go last, block 0 the very last: until then the machine falls back to FEL */
 	for (unsigned b = 8; b < BLOCKS; b++) {
 		if (bad[b]) mark_bad(b);
 		else if (restore_block(f, b)) failed++;
-		if (b % 256 == 255) printf("restoring: %u of %u blocks\n", b + 1, BLOCKS);
+		progress("restoring", b, &since);
 	}
 	if (failed) die("some blocks could not be written: boot0 was left out, so the machine still starts in FEL mode");
 	for (unsigned b = 8; b--; )
 		if (!bad[b] && restore_block(f, b)) failed++;
 	if (failed) die("a boot0 block could not be written");
 	printf("restored and verified\n");
+	printf("time: %.0f s in all: %.0f reading the stick, %.0f writing, %.0f reading back\n", now() - start, t_stick, t_write, t_verify);
 }
 
 /* ---------------------------------------------------------------- backup */
@@ -456,19 +491,27 @@ static void backup(const char *file)
 	char part[1024], notes[1024], details[1024];
 	struct tally t = { 0 };
 	unsigned skipped = 0;
+	double start = now(), since = start, t_nand = 0, t_save = 0;
 	if (!access(file, F_OK)) die("there is already a file of that name: a backup is never written over");
 	snprintf(part, sizeof part, "%s.part", file);
 	snprintf(notes, sizeof notes, "%s.unchecked", file);
 	FILE *f = fopen(part, "wb"), *list = fopen(notes, "w");
 	if (!f || !list) die("cannot create the backup");
 	for (unsigned b = 0; b < BLOCKS; b++) {
+		double t0 = now();
 		if (bad[b]) { memset(raw, 0, sizeof raw); skipped++; }
 		else for (unsigned p = 0; p < PPB; p++) backup_page(b, p, raw + p * THEA_RAW176, &t, list);
+		double t1 = now();
+		t_nand += t1 - t0;
 		sum[b] = crc32_of(raw, sizeof raw);
 		if (fwrite(raw, 1, sizeof raw, f) != sizeof raw) die("cannot write the backup: is there room?");
-		if (b % 256 == 255) printf("backing up: %u of %u blocks\n", b + 1, BLOCKS);
+		t_save += now() - t1;
+		progress("backing up", b, &since);
 	}
+	double t2 = now();
 	if (fflush(f) || fsync(fileno(f)) || fclose(f) || fclose(list)) die("cannot write the backup");
+	t_save += now() - t2;
+	double check = now();
 
 	/* read it back from the stick itself, not from memory */
 	f = fopen(part, "rb");
@@ -478,6 +521,7 @@ static void backup(const char *file)
 		if (fread(raw, 1, sizeof raw, f) != sizeof raw || crc32_of(raw, sizeof raw) != sum[b]) die("the backup did not save correctly");
 	fclose(f);
 	if (rename(part, file)) die("cannot name the backup");
+	printf("time: %.0f s in all: %.0f reading the NAND, %.0f saving to the stick, %.0f checking the file\n", now() - start, t_nand, t_save, now() - check);
 	/* the numbers are for whoever is diagnosing: on screen they would only worry an owner */
 	snprintf(details, sizeof details, "%s.details", file);
 	FILE *d = fopen(details, "w");
@@ -565,7 +609,7 @@ int main(int argc, char **argv)
 	thea_nand_init();
 	if (!strcmp(cmd, "check")) { load_stream(argv[i + 1]); return 0; }
 	if (!strcmp(cmd, "stream")) { size_t total = load_stream(argv[i + 1]); open_chip(); write_stream(total); return 0; }
-	if (!strcmp(cmd, "fits")) { FILE *f = open_image(argv[i + 1]); fit(f); return 0; }
+	if (!strcmp(cmd, "fits")) { FILE *f = open_image(argv[i + 1]); fit(f); puts(fits_line); return 0; }
 	open_chip();
 	if (!strcmp(cmd, "wipe")) wipe();
 	else if (!strcmp(cmd, "backup")) backup(argv[i + 1]);

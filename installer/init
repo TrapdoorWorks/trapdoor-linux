@@ -38,7 +38,10 @@ done
 [ -n "$S" ] || { echo "no USB stick with a folder called trapdoor: nothing was done" | tee /dev/ttyS0; shells; }
 
 nand() { modprobe thea_nand_blk layout=none dma=1 clk_hz=37500000 "$@"; }
-step() { echo; echo "== $*"; }
+# each step's time goes to the screen and the log
+T=
+took() { [ -z "$T" ] || echo "(that took $(($(cut -d. -f1 /proc/uptime) - T)) s)"; T=; }
+step() { took; T=$(cut -d. -f1 /proc/uptime); echo; echo "== $*"; }
 fail() { echo; echo "FAILED: $*"; echo "nothing more will be written. Run the installer again from the PC."; return 1; }
 boot0_any() { ok=; for b in 0 2 4 6; do thea-install --bad $B raw $b $S/boot0-nand.raw && ok=1; done; [ -n "$ok" ]; }
 uboot_any() { ok=; for b in 480 496; do thea-install --bad $B raw $b $S/uboot-nand.raw && ok=1; done; [ -n "$ok" ]; }
@@ -73,6 +76,7 @@ backup_only() {
   nand install=1 || { fail "the NAND driver did not start"; return; }
   find_bad || return
   take_backup || return
+  took
   echo; echo "DONE. Nothing on the NAND was changed. Remove the stick and unplug the power."
   echo 1 > /sys/class/leds/thea1200:green:hdd/brightness 2>/dev/null
 }
@@ -83,6 +87,7 @@ restore() {
   nand install=1 || { fail "the NAND driver did not start"; return; }
   find_bad || return
   thea-install --bad $B fits $S/stock.raw || { fail "the image"; return; }
+  took
   if [ ! -f $S/ERASE ]; then
     echo; echo "CHECK ONLY: the image is whole and fits this machine; nothing was written."
     echo "To restore it, put an empty file called ERASE in the trapdoor folder and run the installer again."
@@ -91,8 +96,9 @@ restore() {
   mv $S/ERASE $S/ERASE.used && sync || { fail "cannot write to the stick"; return; }
   step "erasing the NAND"
   thea-install --bad $B wipe || { fail "erase"; return; }
-  step "restoring (about half an hour)"
+  step "restoring (about ten minutes)"
   thea-install --bad $B restore $S/stock.raw || { fail "restore"; return; }
+  took
   echo; echo "DONE. Remove the stick, unplug the power, plug it in again and press the power button."
   echo 1 > /sys/class/leds/thea1200:green:hdd/brightness 2>/dev/null
 }
@@ -108,6 +114,7 @@ install() {
   find_bad || return
   thea-install --bad $B check $S/boot.stream || { fail "the startup image"; return; }
   take_backup || return                       # no backup, no erase
+  took
 
   if [ ! -f $S/ERASE ]; then
     echo; echo "CHECK ONLY: everything is in order and nothing was written."
@@ -151,6 +158,7 @@ install() {
   step "writing boot0"
   rmmod ubifs; rmmod ubi; rmmod thea_nand_blk && nand install=1 || { fail "the NAND driver did not restart"; return; }
   boot0_any || { fail "boot0 could not be written"; return; }
+  took
   echo; echo "DONE. Remove the stick, unplug the power, plug it in again and press the power button."
   echo 1 > /sys/class/leds/thea1200:green:hdd/brightness 2>/dev/null
 }
