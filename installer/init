@@ -42,14 +42,18 @@ boot0_any() { ok=; for b in 0 2 4 6; do thea-install --bad $B raw $b $S/boot0-na
 uboot_any() { ok=; for b in 480 496; do thea-install --bad $B raw $b $S/uboot-nand.raw && ok=1; done; [ -n "$ok" ]; }
 
 install() {
-  B=$S/bad-blocks.txt
+  B=/tmp/bad
+  extra=; [ -f $S/bad-blocks.txt ] && extra="--bad $S/bad-blocks.txt"
   step "checking the stick"
-  for f in boot0-nand.raw uboot-nand.raw boot.stream trapdoor-root.tar.gz SHA256SUMS bad-blocks.txt; do
+  for f in boot0-nand.raw uboot-nand.raw boot.stream trapdoor-root.tar.gz SHA256SUMS; do
     [ -f $S/$f ] || { fail "$f is missing"; return; }
   done
   (cd $S && sha256sum -c SHA256SUMS) || { fail "a file on the stick is damaged"; return; }
   [ -f $S/authorized_keys ] || echo "note: no authorized_keys, so nobody will be able to log in over the network"
   nand install=1 || { fail "the NAND driver did not start"; return; }
+  step "finding the bad blocks"
+  thea-install $extra scan $B || { fail "the scan"; return; }
+  cat $B; cp $B $S/bad-blocks-found.txt
   thea-install --bad $B check $S/boot.stream || { fail "the startup image"; return; }
 
   if [ ! -f $S/ERASE ]; then
@@ -68,7 +72,9 @@ install() {
   thea-install --bad $B stream $S/boot.stream || { fail "startup image"; return; }
 
   step "making the file system"
-  rmmod thea_nand_blk && nand mtd=1 write=1 || { fail "the NAND driver did not restart"; return; }
+  # the driver keeps these in its table on the chip
+  list=$(grep -o "^[0-9]*" $B | tr '\n' , | sed 's/,$//')
+  rmmod thea_nand_blk && nand mtd=1 write=1 ${list:+bad=$list} || { fail "the NAND driver did not restart"; return; }
   modprobe lzo; modprobe lzo-rle 2>/dev/null
   modprobe ubi mtd=thea_data,0,40 && modprobe ubifs || { fail "UBI"; return; }
   u=/sys/class/ubi/ubi0

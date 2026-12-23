@@ -9,11 +9,11 @@
  *   - data: n->wr_first .. n->wr_first + n->wr_count (module has write=1), never below THEA_WRITE_FLOOR
  *   - boot area: THEA_BOOT_FIRST .. THEA_BOOT_END - 1, only while the "update" parameter is on (thea-update)
  *   - everything, only with the "install" parameter (the installer ramdisk)
- *   - nothing is sent for a known bad block
+ *   - nothing is sent for a block in the "bad" list, and a block that carries a bad mark is never erased
  *   - writes run at write_clk_hz, the reader's clock is restored afterwards
  *
  * Needs from the includer: struct thea_nfc (lock, mod, dev, wr_first, wr_count), nw(), nfc_send(), nfc_read_status(),
- * nfc_ctl_reset(), clk_hz, write_clk_hz, update, install, known_bad[].
+ * nfc_ctl_reset(), clk_hz, write_clk_hz, update, install, known_bad[], known_bad_count, retest, thea_nfc_read176().
  */
 #define THEA_WRITE_FLOOR 512u
 #define THEA_BOOT_FIRST  64u
@@ -34,14 +34,14 @@ static bool nfc_may_write(struct thea_nfc *n, u32 block)
 {
 	/* the one exception to known_bad: the block a person is testing, and only if it is on that list */
 	if (retest && block == retest && block >= THEA_WRITE_FLOOR)
-		for (unsigned i = 0; i < ARRAY_SIZE(known_bad); i++)
+		for (unsigned i = 0; i < known_bad_count; i++)
 			if (known_bad[i] == block) return true;
 	if (!install && !(update && block >= THEA_BOOT_FIRST && block < THEA_BOOT_END) &&
 	    !(pkg && block >= THEA_PKG_FIRST && block < THEA_PKG_END) && !(chain && THEA_CHAIN(block))) {
 		if (block < THEA_WRITE_FLOOR || block >= THEA_BLOCKS) return false;
 		if (block < n->wr_first || block - n->wr_first >= n->wr_count) return false;
 	}
-	for (unsigned i = 0; i < ARRAY_SIZE(known_bad); i++)
+	for (unsigned i = 0; i < known_bad_count; i++)
 		if (known_bad[i] == block) return false;
 	return true;
 }
@@ -126,8 +126,27 @@ static int thea_nfc_program(void *ctx, u32 pg, const u8 raw[THEA_RAW176])
 	return nfc_change(ctx, pg, raw);
 }
 
+/* erasing destroys the mark, so look first; a page that cannot be read counts as marked */
+static bool nfc_marked(struct thea_nfc *n, u32 block)
+{
+	static const u8 pages[] = THEA_MARK_PAGES;
+	u8 *raw = kmalloc(THEA_RAW176, GFP_KERNEL);
+	bool marked = !raw;
+
+	for (unsigned i = 0; !marked && i < ARRAY_SIZE(pages); i++)
+		marked = thea_nfc_read176(n, block * THEA_PAGES_PER_BLOCK + pages[i], raw) || thea_page_marked(raw);
+	kfree(raw);
+	return marked;
+}
+
 static int thea_nfc_erase(void *ctx, u32 block)
 {
+	struct thea_nfc *n = ctx;
+
 	if (block >= THEA_BLOCKS) return -EIO;          /* before the multiplication can wrap */
+	if ((!retest || block != retest) && nfc_marked(n, block)) {
+		dev_err(n->dev, "refused to erase block %u: it is marked bad\n", block);
+		return -EIO;
+	}
 	return nfc_change(ctx, block * THEA_PAGES_PER_BLOCK, NULL);
 }

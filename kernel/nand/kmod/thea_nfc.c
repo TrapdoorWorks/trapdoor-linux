@@ -94,7 +94,11 @@ MODULE_PARM_DESC(bbt_forget, "drop the bad-block marks of a stored table with th
 static bool install;
 module_param(install, bool, 0400);
 MODULE_PARM_DESC(install, "allow writing every block that is not known bad, through debugfs update176 (the installer)");
-static const unsigned known_bad[] = { 1536, 1537, 3584, 3585, 3656 };
+/* bad blocks come from their marks on the chip and the stored table; this adds ones that carry no mark */
+static uint known_bad[128];
+static int known_bad_count;
+module_param_array_named(bad, known_bad, uint, &known_bad_count, 0400);
+MODULE_PARM_DESC(bad, "more bad blocks: never erased or written");
 static uint retest;
 module_param(retest, uint, 0600);
 MODULE_PARM_DESC(retest, "one of the known bad blocks that may be erased and programmed while a person tests it (0: none)");
@@ -199,6 +203,8 @@ static int nfc_read_status(struct thea_nfc *n)
 }
 
 #if IS_ENABLED(CONFIG_MTD)
+#include "thea_mark.h"
+static int thea_nfc_read176(void *ctx, uint32_t pg, uint8_t *raw);
 #include "thea_nfc_prog.h"
 #endif
 
@@ -501,7 +507,7 @@ static int thea_nfc_probe(struct platform_device *pdev)
 		static const struct thea_chip_ops ops = { .read = thea_nfc_read176, .program = thea_nfc_program, .erase = thea_nfc_erase };
 		struct thea_mtd_config cfg = {
 			.first = mtd_first, .nblocks = mtd_nblocks, .write = false,
-			.bad = known_bad, .nbad = ARRAY_SIZE(known_bad), .forget = bbt_forget,
+			.bad = known_bad, .nbad = known_bad_count, .forget = bbt_forget,
 		};
 		if (write) {
 			int st = nfc_read_status(n);

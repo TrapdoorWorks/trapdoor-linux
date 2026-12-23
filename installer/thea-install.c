@@ -2,14 +2,16 @@
 /*
  * thea-install: the NAND writing the installer needs. It runs in the installer ramdisk (installer/init).
  *
+ *   thea-install [options] scan <list>             find this machine's bad blocks and write them to a file
  *   thea-install [options] check <boot.stream>     the stream is whole and fits this machine; writes nothing
  *   thea-install [options] wipe                    erase every block that is not listed as bad
  *   thea-install [options] raw <block> <image>     write a page image (boot0, U-Boot) at a block, and verify it
  *   thea-install [options] stream <boot.stream>    write the startup image from block 64, around bad blocks
  *   thea-install mkvol <ubi device> <name> <bytes>
  *
- * --bad <file>    this machine's bad blocks: numbers, "#" starts a comment. They are never erased or written; blocks that
- *                 fail here are added to the file. Required by check, wipe, raw and stream.
+ * --bad <file>    bad blocks: numbers, "#" starts a comment. They are never erased or written; blocks that fail here are
+ *                 added to the file. Required by check, wipe, raw and stream; scan takes it as extra blocks.
+ * A block that carries a bad mark (thea_mark.h) is never erased, listed or not.
  * --chip <file>   use a file of raw pages in place of the chip (for tests on a PC)
  *
  * Needs thea_nand_blk with install=1 (debugfs raw176 and update176).
@@ -24,6 +26,7 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <unistd.h>
+#include "thea_mark.h"
 #include "thea_nand.h"
 
 #define BLOCKS     4096u
@@ -88,6 +91,16 @@ static int read_page(unsigned b, unsigned p, uint8_t *out)
 	return pread(rfd, out, THEA_RAW176, (off_t)(b * PPB + p) * THEA_RAW176) == THEA_RAW176 ? 0 : -1;
 }
 
+/* a page that cannot be read counts as marked */
+static int marked(unsigned b)
+{
+	static const unsigned pages[] = THEA_MARK_PAGES;
+	static uint8_t got[THEA_RAW176];
+	for (unsigned i = 0; i < sizeof pages / sizeof *pages; i++)
+		if (read_page(b, pages[i], got) || thea_page_marked(got)) return 1;
+	return 0;
+}
+
 /* one write of a whole block erases it and programs it; all 0xFF only erases */
 static int write_block(unsigned b, const uint8_t *raw)
 {
@@ -122,6 +135,7 @@ static int erase(unsigned b)
 {
 	static uint8_t ff[BLOCK_RAW];
 	memset(ff, 0xff, sizeof ff);
+	if (marked(b)) return -1;
 	for (int t = 0; t < TRIES; t++)
 		if (!write_block(b, ff) && erased(b)) return 0;
 	return -1;
@@ -129,6 +143,7 @@ static int erase(unsigned b)
 
 static int put(unsigned b, const uint8_t *raw)
 {
+	if (marked(b)) return -1;
 	for (int t = 0; t < TRIES; t++)
 		if (!write_block(b, raw) && matches(b, raw)) return 0;
 	return -1;
@@ -222,6 +237,41 @@ static void wipe(void)
 	printf("erased %u blocks, left %u bad ones alone, %u failed\n", done, skipped, failed);
 }
 
+/* the marks on the chip, plus the table an earlier install left (blocks that failed in use carry no mark) */
+static void scan(const char *out)
+{
+	static uint8_t raw[THEA_RAW176], plain[THEA_RAW176];
+	unsigned marks = 0, stored = 0, total = 0;
+	for (unsigned b = 0; b < BLOCKS; b++)
+		if (marked(b)) { bad[b] = 1; marks++; }
+	if (marks > THEA_MARK_MAX) die("too many blocks look bad: the chip is not being read correctly, nothing was written");
+	static uint8_t newest[THEA_DATA_SIZE];
+	uint32_t seq = 0;
+	/* up to four copies are kept, older ones too: only the newest says what is bad now */
+	for (unsigned b = BLOCKS - 4; b < BLOCKS; b++) {
+		if (bad[b] || read_page(b, 0, raw) || thea_page_decode176(raw, 0, plain) < 0) continue;
+		if (plain[THEA_DATA_SIZE + 1] != 0x42 || memcmp(plain, "THEABBT1", 8)) continue;
+		uint32_t n = le32(plain + 12);
+		/* the table's checksum is the kernel's crc32(~0, ...), without the final inversion */
+		if (n > (THEA_DATA_SIZE - 20) / 2 || ~crc32_of(plain + 20, n * 2) != le32(plain + 16)) continue;
+		if (le32(plain + 8) <= seq) continue;
+		seq = le32(plain + 8);
+		memcpy(newest, plain, sizeof newest);
+	}
+	for (uint32_t k = 0; seq && k < le32(newest + 12); k++) {
+		unsigned x = newest[20 + 2 * k] | newest[21 + 2 * k] << 8;
+		if (x < BLOCKS && !bad[x]) { bad[x] = 1; stored++; }
+	}
+	if (seq) printf("stored table number %u\n", seq);
+	FILE *f = fopen(out, "w");
+	if (!f) die("cannot write the list");
+	for (unsigned b = 0; b < BLOCKS; b++)
+		if (bad[b]) { fprintf(f, "%u\n", b); total++; }
+	if (fclose(f)) die("cannot write the list");
+	printf("bad blocks: %u (%u marked on the chip, %u more from an earlier install, %u more from your list)\n",
+	       total, marks, stored, total - marks - stored);
+}
+
 static void mkvol(const char *dev, const char *name, const char *bytes)
 {
 	struct ubi_mkvol_req req = { .vol_id = UBI_VOL_NUM_AUTO, .alignment = 1, .vol_type = UBI_DYNAMIC_VOLUME };
@@ -247,9 +297,16 @@ int main(int argc, char **argv)
 	setvbuf(stdout, NULL, _IOLBF, 0);
 
 	if (!strcmp(cmd, "mkvol") && n == 4) { mkvol(argv[i + 1], argv[i + 2], argv[i + 3]); return 0; }
+	if (!strcmp(cmd, "scan") && n == 2) {
+		if (bad_file) load_bad();
+		thea_nand_init();
+		open_chip();
+		scan(argv[i + 1]);
+		return 0;
+	}
 	if (!((!strcmp(cmd, "check") && n == 2) || (!strcmp(cmd, "wipe") && n == 1) ||
 	      (!strcmp(cmd, "raw") && n == 3) || (!strcmp(cmd, "stream") && n == 2)))
-		die("usage: thea-install [--bad <file>] [--chip <file>] check|wipe|raw|stream|mkvol ...");
+		die("usage: thea-install [--bad <file>] [--chip <file>] scan|check|wipe|raw|stream|mkvol ...");
 	load_bad();
 	thea_nand_init();
 	if (!strcmp(cmd, "check")) { load_stream(argv[i + 1]); return 0; }

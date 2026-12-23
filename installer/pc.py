@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """The PC's part of an install.
 
-  pc.py stick <system dir> <stick> --bad <file> [--key <public key>] [--erase]
+  pc.py stick <system dir> <stick> [--key <public key>] [--bad <file>] [--erase]
       fill the folder "trapdoor" on a USB stick. Without --erase the installer only checks; with it, the installer
       ERASES THE WHOLE NAND of the machine the stick goes into.
   pc.py boot <system dir> [--fel <sunxi-fel>]
       start the installer on a machine that is in FEL mode. Writes nothing itself.
 
-<system dir> holds the files the CI build packs as "system". --bad lists this machine's bad blocks (see README.md).
+<system dir> holds the files the CI build packs as "system". The installer finds bad blocks itself; --bad adds more.
 """
 import argparse, hashlib, os, shutil, subprocess, sys, tempfile
 
@@ -32,7 +32,9 @@ def stick(a):
         if sha256(dst) != h: sys.exit('%s did not copy correctly' % n)
         sums += '%s  %s\n' % (h, n)
     with open(os.path.join(out, 'SHA256SUMS'), 'w', newline='\n') as f: f.write(sums)
-    shutil.copyfile(a.bad, os.path.join(out, 'bad-blocks.txt'))
+    extra = os.path.join(out, 'bad-blocks.txt')
+    if a.bad: shutil.copyfile(a.bad, extra)
+    elif os.path.exists(extra): os.remove(extra)          # it may be another machine's
     if a.key:
         with open(a.key, 'rb') as f: key = f.read()
         if b'PRIVATE KEY' in key: sys.exit('%s is a private key: give the public one (.pub)' % a.key)
@@ -57,7 +59,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     s = p.add_subparsers(dest='command', required=True)
     c = s.add_parser('stick'); c.set_defaults(run=stick)
-    c.add_argument('system'); c.add_argument('stick'); c.add_argument('--bad', required=True)
+    c.add_argument('system'); c.add_argument('stick'); c.add_argument('--bad')
     c.add_argument('--key'); c.add_argument('--erase', action='store_true')
     c = s.add_parser('boot'); c.set_defaults(run=boot)
     c.add_argument('system'); c.add_argument('--fel', default='sunxi-fel')

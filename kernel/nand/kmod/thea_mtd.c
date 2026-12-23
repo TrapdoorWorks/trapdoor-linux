@@ -20,6 +20,7 @@
 #include <linux/slab.h>
 #include <linux/unaligned.h>
 #include "thea_mtd.h"
+#include "thea_mark.h"
 #include "thea_pipe.h"
 
 #define PAGE_BYTES   THEA_DATA_SIZE
@@ -60,6 +61,19 @@ static int page_out(struct thea_mtd *m, u32 pg, const u8 *data, u8 kind)
 
 /* ------------------------------------------------------------------ bad-block table */
 
+/* no table stored yet: collect the blocks that carry a mark */
+static void bbt_scan(struct thea_mtd *m)
+{
+	static const u8 pages[] = THEA_MARK_PAGES;
+
+	for (unsigned b = m->cfg.first; b < m->cfg.first + m->cfg.nblocks + THEA_MTD_BBT_BLOCKS; b++)
+		for (unsigned i = 0; i < ARRAY_SIZE(pages); i++)
+			if (!m->ops->read(m->ctx, b * THEA_PAGES_PER_BLOCK + pages[i], m->raw) && thea_page_marked(m->raw)) {
+				__set_bit(b, m->bad);
+				break;
+			}
+}
+
 static void bbt_load(struct thea_mtd *m)
 {
 	const unsigned base = m->cfg.first + m->cfg.nblocks;
@@ -86,6 +100,7 @@ static void bbt_load(struct thea_mtd *m)
 		}
 		m->bbt_holds |= 1u << i;
 	}
+	if (!m->bbt_seq) bbt_scan(m);
 	/* marks made while the reads could not be trusted: the number stays, so the new table outranks the one forgotten */
 	m->forgot = m->bbt_seq && m->bbt_seq <= m->cfg.forget;
 	if (m->forgot) bitmap_zero(m->bad, THEA_BLOCKS);
@@ -249,6 +264,8 @@ int thea_mtd_attach(const struct thea_chip_ops *ops, void *ctx, const struct the
 	if (m->forgot && cfg->write) {
 		pr_warn("thea_mtd: the marks of table %u are dropped\n", m->bbt_seq);
 		bbt_save(m);
+	} else if (!m->bbt_seq && cfg->write && bitmap_weight(m->bad, THEA_BLOCKS) <= THEA_MARK_MAX) {
+		bbt_save(m);                    /* the first table: what the scan and the "bad" list found */
 	}
 
 	m->mtd.name = "thea_data";
