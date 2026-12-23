@@ -1,0 +1,208 @@
+diff --git a/bl31/aarch64/bl31_entrypoint.S b/bl31/aarch64/bl31_entrypoint.S
+index d456427..a1f679f 100644
+--- a/bl31/aarch64/bl31_entrypoint.S
++++ b/bl31/aarch64/bl31_entrypoint.S
+@@ -131,6 +131,15 @@ endfunc bl31_entrypoint
+ 	 * --------------------------------------------------------------------
+ 	 */
+ func bl31_warm_entrypoint
++	/* THEA_MARK */
++	mrs	x9, mpidr_el1
++	and	x9, x9, #3
++	mov	x10, #0x7800
++	movk	x10, #0x11, lsl #16
++	add	x10, x10, x9, lsl #2
++	mov	w11, #0xA1
++	str	w11, [x10]
++	dsb	sy
+ #if ENABLE_RUNTIME_INSTRUMENTATION
+ 
+ 	/*
+@@ -169,6 +178,16 @@ func bl31_warm_entrypoint
+ 		_exception_vectors=runtime_exceptions		\
+ 		_pie_fixup_size=0
+ 
++	/* THEA_MARK */
++	mrs	x9, mpidr_el1
++	and	x9, x9, #3
++	mov	x10, #0x7800
++	movk	x10, #0x11, lsl #16
++	add	x10, x10, x9, lsl #2
++	mov	w11, #0xA2
++	str	w11, [x10]
++	dsb	sy
++
+ 	bl	bl31_warmboot
+ 
+ #if ENABLE_RUNTIME_INSTRUMENTATION
+diff --git a/bl31/bl31_main.c b/bl31/bl31_main.c
+index 0417051..c4df2ab 100644
+--- a/bl31/bl31_main.c
++++ b/bl31/bl31_main.c
+@@ -239,6 +239,7 @@ void __no_pauth bl31_main(u_register_t arg0, u_register_t arg1, u_register_t arg
+ 
+ void __no_pauth bl31_warmboot(void)
+ {
++	*(volatile unsigned int *)(uintptr_t)(0x117800 + 4 * (read_mpidr() & 3)) = 0xB1; /* THEA_MARK */
+ 	unsigned int core_pos = plat_my_core_pos();
+ 
+ #if FEATURE_DETECTION
+@@ -267,6 +268,7 @@ void __no_pauth bl31_warmboot(void)
+ #else
+ 	bl31_plat_enable_mmu(DISABLE_DCACHE);
+ #endif
++	*(volatile unsigned int *)(uintptr_t)(0x117800 + 4 * (read_mpidr() & 3)) = 0xB2; /* THEA_MARK */
+ 
+ 	/* Init registers that never change for the lifetime of the core. */
+ 	cm_manage_extensions_el3(core_pos);
+diff --git a/lib/psci/psci_common.c b/lib/psci/psci_common.c
+index 84457d6..5d55cb9 100644
+--- a/lib/psci/psci_common.c
++++ b/lib/psci/psci_common.c
+@@ -1012,15 +1012,18 @@ void psci_warmboot_entrypoint(unsigned int cpu_idx)
+ 	unsigned int parent_nodes[PLAT_MAX_PWR_LVL] = {0};
+ 	psci_power_state_t state_info = { {PSCI_LOCAL_STATE_RUN} };
+ 
++	*(volatile unsigned int *)(uintptr_t)(0x117800 + 4 * (read_mpidr() & 3)) = 0xB3; /* THEA_MARK */
+ 	/*
+ 	 * Verify that we have been explicitly turned ON or resumed from
+ 	 * suspend.
+ 	 */
+ 	if (psci_get_aff_info_state() == AFF_STATE_OFF) {
++	*(volatile unsigned int *)(uintptr_t)(0x117800 + 4 * (read_mpidr() & 3)) = 0xBF; /* THEA_MARK2 */
+ 		ERROR("Unexpected affinity info state.\n");
+ 		panic();
+ 	}
+ 
++	*(volatile unsigned int *)(uintptr_t)(0x117800 + 4 * (read_mpidr() & 3)) = 0xB5; /* THEA_MARK2 */
+ 	/*
+ 	 * Get the maximum power domain level to traverse to after this cpu
+ 	 * has been physically powered up.
+@@ -1029,6 +1032,7 @@ void psci_warmboot_entrypoint(unsigned int cpu_idx)
+ 
+ 	/* Get the parent nodes */
+ 	psci_get_parent_pwr_domain_nodes(cpu_idx, end_pwrlvl, parent_nodes);
++	*(volatile unsigned int *)(uintptr_t)(0x117800 + 4 * (read_mpidr() & 3)) = 0xB6; /* THEA_MARK2 */
+ 
+ 	/*
+ 	 * This function acquires the lock corresponding to each power level so
+@@ -1036,6 +1040,7 @@ void psci_warmboot_entrypoint(unsigned int cpu_idx)
+ 	 * and state management can be done safely.
+ 	 */
+ 	psci_acquire_pwr_domain_locks(end_pwrlvl, parent_nodes);
++	*(volatile unsigned int *)(uintptr_t)(0x117800 + 4 * (read_mpidr() & 3)) = 0xB4; /* THEA_MARK */
+ 
+ 	psci_get_target_local_pwr_states(cpu_idx, end_pwrlvl, &state_info);
+ 
+diff --git a/plat/allwinner/common/sunxi_bl31_setup.c b/plat/allwinner/common/sunxi_bl31_setup.c
+index 263083b..502ecab 100644
+--- a/plat/allwinner/common/sunxi_bl31_setup.c
++++ b/plat/allwinner/common/sunxi_bl31_setup.c
+@@ -83,6 +83,7 @@ void bl31_early_platform_setup2(u_register_t arg0, u_register_t arg1,
+ 	/* Initialize the debug console as soon as possible */
+ 	console_16550_register(SUNXI_UART0_BASE, SUNXI_UART0_CLK_IN_HZ,
+ 			       SUNXI_UART0_BAUDRATE, &console);
++	INFO("SRAMCHK early %x %x %x %x\n", mmio_read_32(0x25000), mmio_read_32(0x25008), mmio_read_32(0x26000), mmio_read_32(0x27000)); /* THEA_SRAMCHK */
+ 
+ #ifdef BL32_BASE
+ 	/* Populate entry point information for BL32 */
+@@ -105,7 +106,9 @@ void bl31_early_platform_setup2(u_register_t arg0, u_register_t arg1,
+ 
+ void bl31_plat_arch_setup(void)
+ {
++	INFO("SRAMCHK arch %x %x %x %x\n", mmio_read_32(0x25000), mmio_read_32(0x25008), mmio_read_32(0x26000), mmio_read_32(0x27000)); /* THEA_SRAMCHK */
+ 	sunxi_configure_mmu_el3(0);
++	INFO("SRAMCHK mmu %x %x %x %x\n", mmio_read_32(0x25000), mmio_read_32(0x25008), mmio_read_32(0x26000), mmio_read_32(0x27000)); /* THEA_SRAMCHK */
+ }
+ 
+ void bl31_platform_setup(void)
+@@ -176,8 +179,11 @@ void bl31_platform_setup(void)
+ 	if (soc_id == SUNXI_SOC_A64 || soc_id == SUNXI_SOC_H5)
+ 		mmio_write_32(SUNXI_CCU_BASE + 0x5c, 0x1);
+ 
+-	sunxi_pmic_setup(soc_id, fdt);
++	INFO("pmic setup start /* THEA_T3 */\n");
++	fdt = NULL; /* THEA_NOFDT */
++	INFO("pmic setup returned\n");
+ 
++	INFO("SRAMCHK done %x %x %x %x\n", mmio_read_32(0x25000), mmio_read_32(0x25008), mmio_read_32(0x26000), mmio_read_32(0x27000)); /* THEA_SRAMCHK */
+ 	INFO("BL31: Platform setup done\n");
+ }
+ 
+diff --git a/plat/allwinner/common/sunxi_common.c b/plat/allwinner/common/sunxi_common.c
+index 62f4fcb..fb63aa6 100644
+--- a/plat/allwinner/common/sunxi_common.c
++++ b/plat/allwinner/common/sunxi_common.c
+@@ -21,7 +21,7 @@ static const mmap_region_t sunxi_mmap[MAX_STATIC_MMAP_REGIONS + 1] = {
+ 			MT_DEVICE | MT_RW | MT_SECURE | MT_EXECUTE_NEVER),
+ 	MAP_REGION_FLAT(SUNXI_DEV_BASE, SUNXI_DEV_SIZE,
+ 			MT_DEVICE | MT_RW | MT_SECURE | MT_EXECUTE_NEVER),
+-	MAP_REGION(PRELOADED_BL33_BASE, SUNXI_BL33_VIRT_BASE,
++	MAP_REGION(PRELOADED_BL33_BASE & ~0x1fffffUL, SUNXI_BL33_VIRT_BASE, /* THEA_BL33ALIGN */
+ 		   SUNXI_DRAM_MAP_SIZE, MT_RW_DATA | MT_NS),
+ 	{},
+ };
+diff --git a/plat/allwinner/common/sunxi_native_pm.c b/plat/allwinner/common/sunxi_native_pm.c
+index 28abd3c..a6b857e 100644
+--- a/plat/allwinner/common/sunxi_native_pm.c
++++ b/plat/allwinner/common/sunxi_native_pm.c
+@@ -12,6 +12,7 @@
+ #include <lib/psci/psci.h>
+ 
+ #include <sunxi_mmap.h>
++#include <sunxi_cpucfg.h>
+ #include <sunxi_private.h>
+ 
+ #define SUNXI_WDOG0_CTRL_REG		(SUNXI_R_WDOG_BASE + 0x0010)
+@@ -20,7 +21,11 @@
+ 
+ static int sunxi_pwr_domain_on(u_register_t mpidr)
+ {
++	INFO("CPU_ON mpidr %lx /* THEA_CPUON */\n", (unsigned long)mpidr);
++	*(volatile unsigned int *)(uintptr_t)(0x117800 + 4 * (mpidr & 3)) = 0; /* THEA_MARK */
+ 	sunxi_cpu_on(mpidr);
++	{ unsigned int cl = MPIDR_AFFLVL1_VAL(mpidr), co = MPIDR_AFFLVL0_VAL(mpidr);
++	  INFO("CPU_ON clamp %x rst %x poweron %x gating %x aa64 %x dbg %x\n", mmio_read_32(SUNXI_CPU_POWER_CLAMP_REG(cl, co)), mmio_read_32(SUNXI_CPUCFG_RST_CTRL_REG(cl)), mmio_read_32(SUNXI_POWERON_RST_REG(cl)), mmio_read_32(SUNXI_POWEROFF_GATING_REG(cl)), mmio_read_32(SUNXI_AA64nAA32_REG(cl)), mmio_read_32(SUNXI_CPUCFG_DBG_REG0)); }
+ 
+ 	return PSCI_E_SUCCESS;
+ }
+@@ -34,6 +39,7 @@ static void sunxi_pwr_domain_off(const psci_power_state_t *target_state)
+ 
+ static void sunxi_pwr_domain_on_finish(const psci_power_state_t *target_state)
+ {
++	/* THEA_MARK */ *(volatile unsigned int *)(uintptr_t)(0x117800 + 4 * (read_mpidr() & 3)) = 0xA3;
+ 	gicv2_pcpu_distif_init();
+ 	gicv2_cpuif_enable();
+ }
+diff --git a/plat/allwinner/common/sunxi_security.c b/plat/allwinner/common/sunxi_security.c
+index 98b91c3..5e65f90 100644
+--- a/plat/allwinner/common/sunxi_security.c
++++ b/plat/allwinner/common/sunxi_security.c
+@@ -30,11 +30,14 @@ void sunxi_security_setup(void)
+ 		mmio_write_32(SUNXI_SPC_DECPORT_SET_REG(i), 0xffffffff);
+ 
+ 	/* set MBUS clocks, bus clocks (AXI/AHB/APB) and PLLs to non-secure */
++	INFO("SPC done\n"); /* THEA_TRACE */
+ 	mmio_write_32(SUNXI_CCU_SEC_SWITCH_REG, 0x7);
++	INFO("CCU sec done\n");
+ 
+ 	/* Set R_PRCM bus clocks to non-secure */
+ 	mmio_write_32(SUNXI_R_PRCM_SEC_SWITCH_REG, 0x1);
++	INFO("PRCM sec done\n");
+ 
+ 	/* Set all DMA channels (16 max.) to non-secure */
+-	mmio_write_32(SUNXI_DMA_BASE + DMA_SEC_REG, 0xffff);
++	INFO("DMA sec skipped\n"); /* THEA_NODMA: 	mmio_write_32(SUNXI_DMA_BASE + DMA_SEC_REG, 0xffff);*/
+ }
+diff --git a/plat/allwinner/sun50i_h6/sunxi_power.c b/plat/allwinner/sun50i_h6/sunxi_power.c
+index 1257076..69d3070 100644
+--- a/plat/allwinner/sun50i_h6/sunxi_power.c
++++ b/plat/allwinner/sun50i_h6/sunxi_power.c
+@@ -68,6 +68,7 @@ int sunxi_pmic_setup(uint16_t socid, const void *fdt)
+ 	int node, ret;
+ 
+ 	node = fdt_node_offset_by_compatible(fdt, 0, "allwinner,sun8i-a23-rsb");
++	INFO("rsb node %d /* THEA_T3 */\n", node);
+ 	if ((node < 0) || !fdt_node_is_enabled(fdt, node)) {
+ 		return -ENODEV;
+ 	}

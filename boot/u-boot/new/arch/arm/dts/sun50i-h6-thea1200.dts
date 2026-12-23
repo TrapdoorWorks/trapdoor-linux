@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+/*
+ * U-Boot device tree for the THEA1200: the Orange Pi 3 tree minus the PMIC.
+ * TF-A's BL31 reads U-Boot's device tree and, if an enabled allwinner,sun8i-a23-rsb node is present, probes an AXP805 over RSB.
+ * This board has no controllable PMIC (the stock tree declares a dummy one), so that probe hangs BL31 and nothing after it runs.
+ */
+#include "sun50i-h6-orangepi-3.dts"
+
+/ {
+	model = "Retro Games THEA1200";
+	compatible = "retrogames,thea1200", "allwinner,sun50i-h6";
+};
+
+&r_rsb {
+	status = "disabled";
+};

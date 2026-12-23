@@ -1,0 +1,13 @@
+diff --git a/drivers/mtd/nand/raw/sunxi_nand_spl.c b/drivers/mtd/nand/raw/sunxi_nand_spl.c
+index cf351de4..83a6fc3f 100644
+--- a/drivers/mtd/nand/raw/sunxi_nand_spl.c
++++ b/drivers/mtd/nand/raw/sunxi_nand_spl.c
+@@ -477,7 +477,7 @@ static int nand_max_ecc_strength(struct nfc_config *conf)
+ 	 * The rationale for variable data length is to prioritize maximum ECC
+ 	 * strength, and then use the remaining space for user data.
+ 	 */
+-	if (conf->caps->reg_user_data_len) {
++	if (0) {	/* THEA: 4 user bytes per step */
+ 		nand_maximize_user_data(conf, max_oobsize,
+ 					ecc_bytes[ecc_idx], nsectors);
+ 
