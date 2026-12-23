@@ -124,7 +124,9 @@ jobs:
           THEA_TRIM=0 chroot "$T" /bin/sh /finish.sh 2>&1 | tee logs/finish.log
           # what a usable tree must have
           chroot "$T" dpkg-query -W amiberry sudo dropbear-bin
-          umount -R -l "$T/dev"; umount -l "$T/proc"
+          umount -R -l "$T/dev"
+          # Debian's second stage may have unmounted /proc already
+          if mountpoint -q "$T/proc"; then umount -l "$T/proc"; fi
 
       - name: Trim
         run: |
