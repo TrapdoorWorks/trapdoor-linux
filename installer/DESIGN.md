@@ -91,7 +91,7 @@ builds or anything handed out.
 
 ## Order of work
 
-1. Confirm an update, and the fall back to the old system, on a machine.
+1. Try the fall back to the old system on a machine.
 2. Putting the owner's files into Amiberry.
 3. Lights and the result file.
 4. Pictures and a written guide.

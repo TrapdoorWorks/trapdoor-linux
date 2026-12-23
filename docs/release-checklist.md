@@ -16,4 +16,5 @@ First audience: people comfortable opening the case.
 - [ ] random numbers come from the hardware on every machine (no fixed seed in the build; still to be checked from a NAND boot)
 - [x] SSH host keys are made on each machine, never built into the image
 - [ ] licence notes for everything the install and update downloads carry (`THIRD-PARTY.txt` covers the PC programs only)
-- [ ] update tried on a real machine, including going back to the old system
+- [x] update tried on a real machine
+- [ ] going back to the old system after a failed update, tried on a real machine

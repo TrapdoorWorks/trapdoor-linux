@@ -4,6 +4,10 @@ A small Linux system for the THEA1200 computer (Allwinner H6, 512 MB RAM, 512 MB
 
 **Status: early.** [Releases](../../releases) are published, but they have been tried on very few machines, installing needs the case open, and the [checklist](docs/release-checklist.md) still has open items. Keep your backup.
 
+![The installer menu on the machine's screen: back up, restore, update, install, copy your Kickstarts and disks](docs/menu.png)
+
+*The installer's menu, as it appears on the machine's screen.*
+
 This is an independent project. It is not made or endorsed by the maker of the THEA1200 or by any owner of the Amiga or Commodore names.
 
 ## Layout

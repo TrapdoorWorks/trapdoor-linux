@@ -54,7 +54,7 @@ IF YOU PLAN ON INSTALLING LINUX
   To set a password for the everyday user: passwd guru
 
 IF YOU HAVE TRAPDOOR LINUX AND WANT A NEWER ONE
-  Nothing is erased. UPDATING HAS NOT YET BEEN TRIED ON A REAL MACHINE.
+  Nothing is erased.
   1. Unzip the update download onto the stick: it holds trapdoor\ with trapdoor-<version>.update.
   2. Start the installer and choose "Update Linux". Hold the button on "Yes" for three seconds.
   3. Remove the stick, unplug, plug in, wait for the floppy light to stay on, then press the power button.

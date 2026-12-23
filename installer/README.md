@@ -1,7 +1,7 @@
 # Installer
 
-**Installing and restoring erase the whole NAND.** Backup, restore and install have been done on one machine.
-**Updating has not been confirmed on a machine yet.**
+**Installing and restoring erase the whole NAND.** Backup, restore, install and update have been done on one machine.
+Going back to the old system after a failed update has been tested on a PC only.
 
 Download `trapdoor-<version>-pc` and `trapdoor-<version>-install` (or `-update`) from a release or a build. The first holds `START-HERE.txt`, the steps for an owner:
 `windows` (`start.cmd`, `sunxi-fel.exe`, the driver tool), `linux` (`start.sh`, `sunxi-fel`) and `boot` (what either one
