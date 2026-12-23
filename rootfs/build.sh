@@ -3,16 +3,19 @@
 # and the kernel modules. The second stage runs on the ARM processor: unpack the tar file there and run /finish.sh in a chroot.
 #
 # usage: rootfs/build.sh <work directory, on a Linux file system> <kernel output (kernel/build.sh's out)> <out.tar.gz>
-# Needs: curl gpgv xz dpkg unshare make, aarch64-linux-gnu-gcc, and Debian's archive keyring (KEYRING=path, default below).
-# Downloads from MIRROR only, and checks the signatures.
+# Needs: curl gpgv xz dpkg unshare make python3, aarch64-linux-gnu-gcc, and Debian's archive keyring (KEYRING=path, default below).
+# Downloads from MIRROR (signatures checked) and Amiberry from its releases on GitHub (checksum checked).
 # ONLY_OURS=1 adds our part to a tree that is already there (no download), for working on the scripts.
 set -euo pipefail
-[ $# = 3 ] || { sed -n 's/^# \{0,1\}//; 2,9p' "$0"; exit 2; }
+[ $# = 3 ] || { sed -n 's/^# \{0,1\}//; 2,10p' "$0"; exit 2; }
 here=$(cd "$(dirname "$0")" && pwd)
 W=$(realpath -m "$1"); K=$(realpath "$2"); OUT=$(realpath -m "$3")
 KEYRING=${KEYRING:-/usr/share/keyrings/debian-archive-keyring.gpg}
 MIRROR=${MIRROR:-http://deb.debian.org/debian}
 CC=${CC_ARM64:-aarch64-linux-gnu-gcc}
+# Amiberry's official release for Debian 13; AMIBERRY_ZIP=path uses a copy that is already here
+AMI_URL=https://github.com/BlitterStudio/amiberry/releases/download/v8.6.0/amiberry-v8.6.0-debian-trixie-arm64.zip
+AMI_SHA=6540c590860d0013d6e03e87d2039cbc1d05ffaaf35604a0a0c41c108f1f1659
 R=$W/tree
 [ -d "$K/modroot/lib/modules" ] || { echo "no kernel modules in $K/modroot: run kernel/build.sh first"; exit 1; }
 
@@ -39,12 +42,22 @@ first_stage() {
     --arch=arm64 --variant=minbase --include="$want" --keyring="$KEYRING" trixie "$R" "$MIRROR"
 }
 
+amiberry() {
+  mkdir -p "$W/dl" "$R/root"
+  local zip=${AMIBERRY_ZIP:-$W/dl/amiberry.zip}
+  [ -f "$zip" ] || curl -fsSL -o "$zip" "$AMI_URL"
+  echo "$AMI_SHA  $zip" | sha256sum -c --quiet
+  rm -rf "$R/root/amiberry"; mkdir "$R/root/amiberry"
+  # finish.sh installs it
+  python3 -I -c 'import sys,zipfile; z=zipfile.ZipFile(sys.argv[1]); [open(sys.argv[2]+"/"+n.split("/")[-1],"wb").write(z.read(n)) for n in z.namelist() if n.endswith(".deb")]' "$zip" "$R/root/amiberry"
+}
+
 ours() {
   mkdir -p "$R"/{etc,usr/bin,usr/sbin,usr/lib,usr/local/bin,usr/local/sbin,proc,sys,dev,run,tmp,root,mnt/usb,mnt/data,var/lib/thea}
   chmod 1777 "$R/tmp"; chmod 700 "$R/root"
   # files/ (modes are set here: a checkout made on Windows has no executable bits)
   cp -r "$here/files/." "$R/"
-  chmod 644 "$R"/etc/fstab "$R"/etc/hostname "$R"/etc/inittab
+  chmod 644 "$R"/etc/fstab "$R"/etc/hostname "$R"/etc/inittab "$R"/root/.config/amiberry/amiberry.conf
   chmod 755 "$R"/etc/rc.thea "$R"/etc/thea-udhcpc.script "$R"/usr/local/sbin/*
   "$CC" -O2 -Wall -static -pthread -o "$R/usr/local/sbin/thea-cpuclk" "$here/../tools/thea-cpuclk.c"
   "$CC" -O2 -Wall -static -o "$R/usr/local/sbin/thea-button" "$here/../tools/thea-button.c"
@@ -61,6 +74,7 @@ ours() {
 
 [ -n "${ONLY_OURS:-}" ] || first_stage
 ours
+amiberry
 mkdir -p "$(dirname "$OUT")"
 tar -C "$R" --numeric-owner --owner=0 --group=0 --exclude='./dev/*' --exclude='./proc/*' --exclude='./sys/*' -czf "$OUT" .
 echo "tree: $(du -sh "$R" | cut -f1)   tar: $(du -h "$OUT" | cut -f1)"

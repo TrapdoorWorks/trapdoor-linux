@@ -1,7 +1,7 @@
 ::sysinit:/etc/rc.thea
 
 ttyS0::respawn:-/bin/bash
-tty1::respawn:-/bin/bash
+tty1::respawn:/usr/bin/busybox sh /etc/thea-amiga.sh
 ::once:/bin/sh /etc/thea-keep.sh
 ::once:/usr/bin/busybox sh /etc/thea-font.sh
 ::respawn:/usr/local/sbin/thea-button

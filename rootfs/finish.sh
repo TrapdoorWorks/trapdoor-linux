@@ -1,5 +1,6 @@
 #!/bin/sh
 # Runs on the ARM processor, in a chroot of the new tree with /proc and /dev mounted: Debian's second stage, then the setup.
+# Needs the network: Amiberry's libraries come from Debian (copy /etc/resolv.conf in before the chroot).
 # The ordinary user (THEA_USER, default guru) has sudo and no password: it cannot be used until "passwd <name>" sets one.
 set -e
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root LANG=C DEBIAN_FRONTEND=noninteractive DEBOOTSTRAP_DIR=/debootstrap
@@ -8,6 +9,12 @@ U=${THEA_USER:-guru}
 M=http://deb.debian.org/debian
 printf 'deb %s trixie main\ndeb %s trixie-updates main\ndeb http://security.debian.org/debian-security trixie-security main\n' \
   $M $M > /etc/apt/sources.list
+# Amiberry and the graphics libraries it draws with, without manuals and translations
+apt-get -o APT::Sandbox::User=root update
+apt-get -o APT::Sandbox::User=root -o Dpkg::Options::=--path-exclude=/usr/share/man/* -o Dpkg::Options::=--path-exclude=/usr/share/locale/* \
+  -o Dpkg::Options::=--path-exclude=/usr/share/doc/* -o Dpkg::Options::=--path-include=/usr/share/doc/*/copyright \
+  install -y --no-install-recommends /root/amiberry/*.deb libgl1 libegl1 libgles2 libgbm1 libgl1-mesa-dri libegl-mesa0
+rm -rf /root/amiberry
 id "$U" >/dev/null 2>&1 || useradd -m -s /bin/bash -G sudo,audio,video,input "$U"
 mkdir -p /usr/local/share/consolefonts
 gzip -dc /usr/share/consolefonts/Uni2-Terminus32x16.psf.gz > /usr/local/share/consolefonts/ter16x32.psf

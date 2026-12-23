@@ -9,4 +9,5 @@ runs on the machine; the installer will do that, and is not written yet.
 SSH takes keys only: put `boot/authorized_keys` on a USB stick. The keys open root and the ordinary user (default `guru`),
 which has sudo and no password until you set one.
 
-Open: the screen and serial shells are root without a password. Amiberry is not installed by this build yet.
+Open: the screen and serial shells are root without a password. Amiberry starts on the screen after each start (`touch /var/lib/thea/no-autostart` to stop that); the side button opens
+its menu. Put your Kickstart ROMs in `THEA1200/Kickstarts` on a USB stick. `/finish.sh` needs a network to install it.
