@@ -26,6 +26,7 @@ shells() {
 }
 
 mkdir -p /stick /rw
+V=$(cat /version 2>/dev/null)
 S=; n=0
 while [ -z "$S" ] && [ $n -lt 30 ]; do
   for d in /dev/sd[a-z] /dev/sd[a-z][0-9]; do
@@ -84,6 +85,7 @@ take_backup() {
   [ "$free" -ge 570000 ] || { fail "the stick needs 600 MB free for the backup"; return 1; }
   step "backing up the NAND (several minutes)"
   thea-install --bad $B backup $S/$n || { fail "the backup"; return 1; }
+  echo "made by trapdoor $V" >> $S/$n.details
   (cd $S && sha256sum $n > $n.sha256) && sync || { fail "cannot write to the stick"; return 1; }
   echo "your backup is trapdoor/$n: copy it somewhere safe. It is this machine's own and not for sharing."
 }
@@ -159,7 +161,7 @@ install() {
   echo 1 > /sys/class/leds/thea1200:green:hdd/brightness 2>/dev/null
 }
 
-run() { $1 2>&1 | tee -a $S/install.log /dev/ttyS0; sync; }
+run() { { echo "trapdoor $V"; $1; } 2>&1 | tee -a $S/install.log /dev/ttyS0; sync; }
 
 if [ -f $S/BACKUP ]; then
   run backup_only
@@ -174,7 +176,7 @@ else
     [ -f $S/stock.raw ] && set -- "$@" "Restore the image stock.raw"
     [ -f $S/trapdoor.raw ] && set -- "$@" "Install Linux"
     set -- "$@" "Finished"
-    thea-menu --out /dev/tty1 --scene /scene.raw "What would you like to do?" "$@"
+    thea-menu --out /dev/tty1 --scene /scene.raw "Trapdoor $V. What would you like to do?" "$@"
     n=$?
     [ $n -ge 1 ] && [ $n -le $# ] || break
     eval "chosen=\${$n}"

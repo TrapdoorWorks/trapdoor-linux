@@ -1,0 +1,36 @@
+TRAPDOOR LINUX @@VERSION@@
+Back up your machine, then install Linux.
+
+BEFORE YOU START
+  Installing Linux ERASES the machine. INSTALLING HAS NOT YET BEEN TRIED ON A REAL MACHINE; backup and restore have.
+  You need: a PC, a USB A-to-A cable, an exFAT or FAT32 USB stick, an HDMI screen, a mouse, gamepad or keyboard,
+  and the machine's case open to reach the FEL button.
+
+IN THIS DOWNLOAD
+  on-your-pc\   stays on the PC: it starts the installer
+  trapdoor\     goes on the USB stick: copy the whole folder there
+
+ONCE, ON A WINDOWS PC
+  With the machine in FEL mode (see step 2) run on-your-pc\Drivers\zadig-2.9.exe, pick the device with USB ID
+  1F3A EFE8 and install WinUSB. Linux and macOS need no driver, only the sunxi-tools package.
+
+STEPS
+  1. Put the stick in the machine. Connect the screen and the mouse or keyboard. Leave any serial adapter off.
+  2. With the machine unplugged, hold the FEL button and plug in the USB cable to the PC (then USB-C power).
+  3. On the PC, run on-your-pc\start.cmd (Linux, macOS: sh start.sh).
+  4. On the machine's screen choose "Back up this machine". Wait for DONE (several minutes), then "Finished".
+  5. Move the stick to the PC and COPY trapdoor\backup-....raw somewhere safe. It is your way back. Do not share it.
+  6. Put the stick back, start again from step 2, and choose "Install Linux". Your backup is checked first.
+     To erase, hold the button on "Yes" for three seconds. Do not unplug until it says DONE.
+  7. Remove the stick, unplug, plug in, press the power button.
+
+AFTERWARDS
+  The Amiga starts by itself. Put your own Kickstart ROMs on a stick in THEA1200\Kickstarts.
+  Leave Amiberry to get a command line on the screen. To set a password for the everyday user: passwd guru
+  For login over the network, put your SSH public key in trapdoor\ as authorized_keys before installing.
+
+GOING BACK
+  Start from step 2 and choose "Restore your backup".
+
+IF SOMETHING GOES WRONG
+  The machine can always be put back in FEL mode with the button, whatever is on it. Send trapdoor\install.log.

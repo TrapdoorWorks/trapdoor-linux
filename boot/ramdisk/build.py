@@ -48,6 +48,11 @@ def main(modroot, busybox, nandko, out, init_file=None, tool=None, menu=None):
         if menu:    # the picture behind the menu, kept beside the menu's source
             packed = os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../installer/scene.raw.xz')
             open(root + '/scene.raw', 'wb').write(lzma.decompress(open(packed, 'rb').read()))
+        if menu:    # what the menu and the logs call this build
+            here = os.path.dirname(os.path.abspath(__file__))
+            v = open(os.path.join(here, '../../VERSION')).read().strip()
+            if os.environ.get('GITHUB_SHA'): v += '+' + os.environ['GITHUB_SHA'][:7]
+            open(root + '/version', 'w').write(v + '\n')
         init = open(init_file or os.path.join(os.path.dirname(os.path.abspath(__file__)), 'init'), 'rb').read()
         open(root + '/init', 'wb').write(init.replace(b'@@BUILT@@', b'%d' % time.time())); os.chmod(root + '/init', 0o755)
         raw = cpio(root)

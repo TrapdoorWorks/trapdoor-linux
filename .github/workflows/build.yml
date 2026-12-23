@@ -5,6 +5,7 @@ name: build
 on:
   push:
     branches: [main]
+    tags: ['v*']                 # a tag publishes a release
     paths-ignore: ['**.md', 'LICENSE']
   pull_request:
     paths-ignore: ['**.md', 'LICENSE']
@@ -229,11 +230,50 @@ jobs:
           compression-level: 0
           retention-days: 14
 
+  # the PC tool that loads the installer, built from its official source so that owners need nothing else
+  sunxi-fel:
+    name: sunxi-fel for Windows
+    runs-on: windows-latest
+    env:
+      SUNXI_TOOLS: 2549daa189bb3559470a667bddfa6e3afbc428bc
+    steps:
+      - uses: actions/cache@v6
+        id: fel
+        with:
+          path: fel-out
+          key: sunxi-fel-v1-2549daa189bb3559470a667bddfa6e3afbc428bc
+      - uses: msys2/setup-msys2@v2
+        if: steps.fel.outputs.cache-hit != 'true'
+        with:
+          msystem: MINGW64
+          install: git make mingw-w64-x86_64-gcc mingw-w64-x86_64-libusb mingw-w64-x86_64-zlib mingw-w64-x86_64-dtc mingw-w64-x86_64-pkgconf
+      - name: Build sunxi-fel.exe
+        if: steps.fel.outputs.cache-hit != 'true'
+        shell: msys2 {0}
+        run: |
+          git clone https://github.com/linux-sunxi/sunxi-tools
+          cd sunxi-tools
+          git checkout "$SUNXI_TOOLS"
+          make sunxi-fel CC=gcc LDFLAGS=-static \
+            LIBUSB_LIBS="$(pkg-config --static --libs libusb-1.0)" ZLIB_LIBS="$(pkg-config --static --libs zlib)" LIBFDT_LIBS=-lfdt
+          # it must run on a PC that has none of this installed
+          if objdump -p sunxi-fel.exe | grep -i -E 'DLL Name: .*(libusb|libfdt|zlib|libwinpthread|libgcc)'; then exit 1; fi
+          mkdir -p ../fel-out
+          cp sunxi-fel.exe ../fel-out/
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sunxi-fel
+          path: fel-out/
+          if-no-files-found: error
+          retention-days: 14
+
   image:
     name: images
-    needs: [boot, kernel, root, ramdisk]
+    needs: [boot, kernel, root, ramdisk, sunxi-fel]
     runs-on: ubuntu-24.04-arm
     container: debian:trixie
+    outputs:
+      name: ${{ steps.version.outputs.name }}
     steps:
       - name: Install tools
         run: |
@@ -257,19 +297,32 @@ jobs:
           name: boot
           path: in/boot
 
+      - uses: actions/download-artifact@v8
+        with:
+          name: sunxi-fel
+          path: in/fel
+      - name: Version
+        id: version
+        run: |
+          v=$(cat VERSION)
+          echo "VERSION=$v+${GITHUB_SHA::7}" >> "$GITHUB_ENV"
+          echo "name=trapdoor-$v-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
       - name: Put the root together
         run: |
           mkdir -p work/kernel work/finished
           tar -C work/kernel -xzf in/kernel.tar.gz
           tar -C work/finished --numeric-owner -xzf in/root-tree.tar.gz
           sh rootfs/add-modules.sh work/finished work/kernel
+          echo "trapdoor-linux $VERSION" > work/finished/etc/thea-root
 
       - name: Pack the results
         run: |
-          mkdir -p out
-          cp work/kernel/{Image,thea1200.dtb,thea_nand_blk.ko} in/initramfs.cpio.xz out/
-          cp in/installer.cpio.xz in/boot/u-boot-fel.bin out/
-          python3 boot/pack.py out/Image out/initramfs.cpio.xz out/thea1200.dtb work/boot.stream | tee pack.log
+          # the download: what goes on the PC, what goes on the stick, and how
+          P=out/on-your-pc
+          mkdir -p $P/Drivers out/trapdoor work
+          cp work/kernel/{Image,thea1200.dtb} in/installer.cpio.xz in/boot/u-boot-fel.bin in/fel/sunxi-fel.exe $P/
+          python3 boot/pack.py $P/Image in/initramfs.cpio.xz $P/thea1200.dtb work/boot.stream | tee pack.log
           # the Linux file system, ready to write: the tree sits where the startup ramdisk looks for it
           sh rootfs/measure.sh work/finished "Root with the kernel's modules" > size.log
           mkdir -p work/image/roots
@@ -282,32 +335,77 @@ jobs:
           ubinize -o work/trapdoor-root.ubi -m 2048 -p 128KiB -s 2048 work/ubinize.ini
           # the one image: the whole NAND, the same kind of file as a backup, installed by the same restore
           gcc -O2 -Wall -Werror -Ikernel/nand/ftl -o work/thea-install installer/thea-install.c kernel/nand/ftl/thea_nand.c
-          work/thea-install image out/trapdoor.raw in/boot/boot0-nand.raw in/boot/uboot-nand.raw work/boot.stream work/trapdoor-root.ubi
+          work/thea-install image out/trapdoor/trapdoor.raw in/boot/boot0-nand.raw in/boot/uboot-nand.raw work/boot.stream work/trapdoor-root.ubi
           : > work/no-bad-blocks
-          work/thea-install --bad work/no-bad-blocks fits out/trapdoor.raw
-          (cd out && sha256sum trapdoor.raw > trapdoor.raw.sha256)
-          cp installer/start.cmd installer/start.sh installer/THIRD-PARTY.txt out/
+          work/thea-install --bad work/no-bad-blocks fits out/trapdoor/trapdoor.raw
+          (cd out/trapdoor && sha256sum trapdoor.raw > trapdoor.raw.sha256)
+          cp installer/start.cmd installer/start.sh $P/
+          cp installer/THIRD-PARTY.txt out/
+          sed "s/@@VERSION@@/$VERSION/" installer/START-HERE.txt > out/START-HERE.txt
           # Zadig installs the Windows USB driver for FEL mode. Its official release, checked byte for byte
-          curl -fsSL -o out/zadig-2.9.exe https://github.com/pbatard/libwdi/releases/download/v1.5.1/zadig-2.9.exe
-          echo "4ecaa95df3da3621486a043aef8b3050b8bafe7c901402871e816229ef82039b  out/zadig-2.9.exe" | sha256sum -c
-          sh installer/uenv.sh out
-          (cd out && sha256sum * > SHA256SUMS && cat SHA256SUMS)
+          curl -fsSL -o $P/Drivers/zadig-2.9.exe https://github.com/pbatard/libwdi/releases/download/v1.5.1/zadig-2.9.exe
+          echo "4ecaa95df3da3621486a043aef8b3050b8bafe7c901402871e816229ef82039b  $P/Drivers/zadig-2.9.exe" | sha256sum -c
+          sh installer/uenv.sh $P
+          (cd out && find . -type f ! -name SHA256SUMS | sort | xargs sha256sum > SHA256SUMS && cat SHA256SUMS)
           {
+            echo "Version $VERSION"
+            echo
             echo "Startup image: $(sed 's/^work.boot.stream: //' pack.log)"
             echo
             cat size.log
             echo
             echo "| | size |"
             echo "|---|---|"
-            for f in out/trapdoor.raw out/Image out/initramfs.cpio.xz out/thea1200.dtb; do
+            for f in out/trapdoor/trapdoor.raw $P/Image $P/installer.cpio.xz; do
               echo "| ${f#out/} | $(du -h "$f" | cut -f1) |"
             done
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v7
         with:
-          name: system
+          name: ${{ steps.version.outputs.name }}
           path: out/
           if-no-files-found: error
           compression-level: 6      # trapdoor.raw is mostly blank space past what is written
           retention-days: 14
+
+  # the pieces the jobs hand to each other are of no use once the download exists; after a failure they stay, so that
+  # "re-run failed jobs" works
+  tidy:
+    name: remove the in-between files
+    needs: [image]
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Delete them
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" \
+            --jq '.artifacts[] | select(.name | IN("boot", "kernel", "mesa", "ramdisk", "root-tree", "sunxi-fel")) | .id' |
+            while read -r id; do gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id"; done
+
+  release:
+    name: release
+    needs: [image]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: ${{ needs.image.outputs.name }}
+          path: out
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [ "$GITHUB_REF_NAME" = "v$(cat VERSION)" ] || { echo "the tag does not match the VERSION file"; exit 1; }
+          zip="trapdoor-$(cat VERSION).zip"
+          (cd out && zip -r "../$zip" .)
+          gh release create "$GITHUB_REF_NAME" "$zip" --repo "$GITHUB_REPOSITORY" --title "Trapdoor Linux $(cat VERSION)" \
+            --notes "Unzip it and read START-HERE.txt."
