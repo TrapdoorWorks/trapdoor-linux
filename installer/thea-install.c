@@ -25,6 +25,8 @@
 #define _GNU_SOURCE
 #include <fcntl.h>
 #include <stdint.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -539,6 +541,8 @@ static void backup_page(unsigned b, unsigned p, uint8_t *out, struct tally *t, F
 	fprintf(list, "%u %u%s\n", b, p, unsteady ? " reads differ" : "");
 }
 
+static const char *stop_file;    /* when this file appears, a backup gives up: it has only been reading */
+
 static void backup(const char *file)
 {
 	static uint8_t raw[BLOCK_RAW];
@@ -553,6 +557,14 @@ static void backup(const char *file)
 	FILE *f = fopen(part, "wb"), *list = fopen(notes, "w");
 	if (!f || !list) die("cannot create the backup");
 	for (unsigned b = 0; b < BLOCKS; b++) {
+		if (stop_file && !access(stop_file, F_OK)) {
+			fclose(f);
+			fclose(list);
+			remove(part);
+			remove(notes);
+			printf("the backup was stopped\n");
+			exit(3);
+		}
 		double t0 = now();
 		if (bad[b]) { memset(raw, 0, sizeof raw); skipped++; }
 		else for (unsigned p = 0; p < PPB; p++) backup_page(b, p, raw + p * THEA_RAW176, &t, list);
@@ -697,18 +709,37 @@ static void image(const char *out, const char *boot0, const char *uboot, const c
 	printf("%s: boot0, U-Boot, %u blocks of startup image, %u of Linux\n", out, seqs, pebs);
 }
 
+/* where the squashfs file systems packed inside a larger file begin: one "offset length" line for each */
+static void squashfs_list(const char *file)
+{
+	int fd = open(file, O_RDONLY);
+	struct stat st;
+	if (fd < 0 || fstat(fd, &st) || st.st_size < 96) die("cannot read the file");
+	size_t len = st.st_size;
+	const unsigned char *d = mmap(NULL, len, PROT_READ, MAP_PRIVATE, fd, 0);
+	if (d == MAP_FAILED) die("cannot read the file");
+	for (size_t i = 0; i + 96 <= len; i++) {
+		if (d[i] != 'h' || memcmp(d + i, "hsqs", 4) || d[i + 28] != 4 || d[i + 29]) continue;    /* version 4 */
+		unsigned long long used = 0;
+		for (int k = 7; k >= 0; k--) used = used << 8 | d[i + 40 + k];
+		if (used >= 96 && used <= len - i) printf("%zu %llu\n", i, used);
+	}
+}
+
 int main(int argc, char **argv)
 {
 	int i = 1;
 	for (; i + 1 < argc && !strncmp(argv[i], "--", 2); i += 2) {
 		if (!strcmp(argv[i], "--bad")) bad_file = argv[i + 1];
 		else if (!strcmp(argv[i], "--chip")) chip = argv[i + 1];
+		else if (!strcmp(argv[i], "--stop")) stop_file = argv[i + 1];
 		else die("unknown option");
 	}
 	int n = argc - i;
 	const char *cmd = n > 0 ? argv[i] : "";
 	setvbuf(stdout, NULL, _IOLBF, 0);
 
+	if (!strcmp(cmd, "squashfs") && n == 2) { squashfs_list(argv[i + 1]); return 0; }
 	if (!strcmp(cmd, "image") && n == 6) { thea_nand_init(); image(argv[i + 1], argv[i + 2], argv[i + 3], argv[i + 4], argv[i + 5]); return 0; }
 	if (!strcmp(cmd, "scan") && n == 2) {
 		if (bad_file) load_bad();

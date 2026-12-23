@@ -362,6 +362,10 @@ jobs:
           mv work/finished work/image/roots/trapdoor
           echo trapdoor > work/image/roots/selected
           echo trapdoor > work/image/roots/proven
+          # the boot splash, beside the root: the startup ramdisk shows still.raw, and handoff zooms into it (splash/dive.c)
+          mkdir -p work/image/splash
+          python3 -c 'import lzma,sys; sys.stdout.buffer.write(lzma.open("splash/still.raw.xz").read())' > work/image/splash/still.raw
+          gcc -O3 -Wall -Werror -static -s -pthread -o work/image/splash/handoff splash/dive.c -lm
           # the NAND's geometry: 2 KiB pages, 128 KiB blocks, 3580 of them for this area
           mkfs.ubifs -r work/image -m 2048 -e 126976 -c 3580 -x lzo -o work/root.ubifs
           printf '[data]\nmode=ubi\nimage=work/root.ubifs\nvol_id=0\nvol_type=dynamic\nvol_name=data\nvol_flags=autoresize\n' > work/ubinize.ini

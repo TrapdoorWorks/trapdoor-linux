@@ -37,7 +37,7 @@ IF YOU PLAN ON RESTORING
   1. Start the installer and choose "Restore your backup". It is offered only for a backup made on this machine.
      It checks the file and that it fits before anything is erased.
   2. To erase, hold the button on "Yes" for three seconds. Do not unplug until it says DONE.
-  3. Remove the stick, unplug, plug in, press the power button.
+  3. Remove the stick, unplug, plug in, wait for the floppy light to stay on, then press the power button.
 
 IF YOU PLAN ON INSTALLING LINUX
   It ERASES the machine. INSTALLING HAS NOT YET BEEN TRIED ON A REAL MACHINE; backup and restore have.
@@ -47,7 +47,7 @@ IF YOU PLAN ON INSTALLING LINUX
   2. Start the installer and choose "Install Linux". It backs the machine up first if the stick has no backup of it,
      and checks that backup.
   3. To erase, hold the button on "Yes" for three seconds. Do not unplug until it says DONE.
-  4. Remove the stick, unplug, plug in, press the power button. The Amiga starts by itself.
+  4. Remove the stick, unplug, plug in, wait for the floppy light to stay on, then press the power button. The Amiga starts by itself.
   5. Copy the backup files from the stick to the PC, as above. They are your way back.
   Put your own Kickstart ROMs on a stick in THEA1200\Kickstarts. Leave Amiberry to get a command line on the screen.
   To set a password for the everyday user: passwd guru

@@ -49,7 +49,7 @@ fail() { echo; echo "FAILED: $*"; echo "nothing more will be written. Run the in
 find_bad() {
   B=/tmp/bad
   extra=; [ -f $S/bad-blocks.txt ] && extra="--bad $S/bad-blocks.txt"
-  step "checking your machine"
+  step "looking for bad blocks"
   thea-install $extra scan $B || { fail "the scan"; return 1; }
   cp $B $S/bad-blocks-found.txt
 }
@@ -62,70 +62,133 @@ confirm() {
     return 0
   fi
   echo ASK; sleep 1      # the progress screen stops drawing before the question appears
-  thea-menu --out /dev/tty1 --scene /scene.raw --hold 2 "$1" "No, go back" "Yes, erase the NAND"
+  thea-menu --out /dev/tty1 --scene /scene.raw --hold 2 "$1" "No, go back" "Yes, erase: hold 3 seconds"
   [ $? -eq 2 ] && return 0
   echo; echo "Nothing was written."
   return 1
 }
 
-# This machine's backup on the stick, made now if there is none. Named after the SoC's serial number, so that a stick used
-# on two machines keeps them apart. An existing backup is checked and kept, never replaced.
-my_backup() {
+# This machine's backups on the stick. Named after the SoC's serial number, so that a stick used on two machines keeps
+# them apart, and numbered: backup-<serial>.raw, then -2, -3 ... One is never written over. An owner may rename the end
+# (backup-<serial>-before-linux.raw, with the files that go with it) and it is offered under that name.
+backup_base() {
   id=$(od -An -tx1 -N16 /sys/bus/nvmem/devices/sunxi-sid0/nvmem 2>/dev/null | tr -d ' \n')
-  echo backup-${id:-unknown}.raw
+  echo backup-${id:-unknown}
+}
+tail_of() { s=${1#$(backup_base)}; s=${s%.raw}; echo "${s#-}"; }   # "", a number, or the owner's name for it
+backups() {   # newest first
+  b=$(backup_base)
+  (cd $S && ls "$b.raw" "$b"-*.raw 2>/dev/null) | while read -r f; do
+    s=$(tail_of "$f")
+    case $s in "") echo "1 $f" ;; *[!0-9]*) echo "0 $f" ;; *) echo "$s $f" ;; esac
+  done | sort -rn | cut -d' ' -f2-
+}
+next_backup() {
+  b=$(backup_base); h=0
+  for f in $(backups); do
+    s=$(tail_of "$f")
+    case $s in "") s=1 ;; *[!0-9]*) s=0 ;; esac
+    [ $s -le $h ] || h=$s
+  done
+  if [ $h -eq 0 ]; then echo $b.raw; else echo $b-$((h + 1)).raw; fi
+}
+name_of() {   # what the menu calls a backup: "Backup 2, stock 1.0.0"
+  s=$(tail_of "$1")
+  case $s in "") t="Backup 1" ;; *[!0-9]*) t=$(echo "$s" | cut -c1-16) ;; *) t="Backup $s" ;; esac
+  l=$(cat "$S/$1.label" 2>/dev/null)
+  echo "$t${l:+, $l}"
+}
+# "stock 1.0.5", or nothing where there is no stock system to read. Leaves the NAND driver unloaded.
+stock_label() {
+  v=
+  rmmod thea_nand_blk 2>/dev/null
+  modprobe thea_nand_blk dma=1 clk_hz=37500000 2>/dev/null && mkdir -p /stock && mount -t ext4 -o ro /dev/thea_rootfs /stock 2>/dev/null &&
+    { v=$(sed -n 's/^! version //p' /stock/etc/manifest.dat 2>/dev/null); umount /stock; }
+  rmmod thea_nand_blk 2>/dev/null
+  case $v in ""|*[!0-9]*) ;; *) echo "stock $((v / 1000000)).$((v / 1000 % 1000)).$((v % 1000))" ;; esac
 }
 
+# take_backup new: make another. Without "new": the newest one there is, checked, or a first one.
 take_backup() {
-  n=$(my_backup)
-  if [ -f $S/$n ]; then
-    step "checking the backup already on the stick"
-    (cd $S && sha256sum -c $n.sha256) || { fail "$n is damaged or incomplete: move it away and run again"; return 1; }
+  n=$(backups | head -n 1)
+  if [ "$1" != new ] && [ -n "$n" ]; then
+    step "checking your backup, your way back"
+    (cd $S && sha256sum -c "$n.sha256") || { fail "$n is damaged or incomplete: move it away and run again"; return 1; }
     return 0
   fi
+  n=$(next_backup)
   free=$(df -k $S | tail -n 1 | awk '{print $(NF-2)}')
   [ "$free" -ge 570000 ] || { fail "the stick needs 600 MB free for the backup"; return 1; }
   step "reading your machine"
-  thea-install --bad $B backup $S/$n || { fail "the backup"; return 1; }
+  rm -f /tmp/stop
+  echo STOPPABLE            # the progress screen now takes a held button as "stop": nothing is being written to the NAND
+  thea-install --bad $B --stop /tmp/stop backup $S/$n
+  case $? in
+    0) ;;
+    3) took; echo; echo "DONE. The backup was stopped. Nothing was changed, and no backup was made."; return 1 ;;
+    *) fail "the backup"; return 1 ;;
+  esac
   echo "made by trapdoor $V" >> $S/$n.details
+  [ -z "$LABEL" ] || echo "$LABEL" > $S/$n.label
   step "checking the copy on the stick"
   (cd $S && sha256sum $n > $n.sha256) && sync || { fail "cannot write to the stick"; return 1; }
   echo "your backup is trapdoor/$n: copy it somewhere safe. It is this machine's own and not for sharing."
 }
 
 backup_only() {
+  LABEL=$(stock_label)
   nand install=1 || { fail "the NAND driver did not start"; return; }
   find_bad || return
-  take_backup || return
+  take_backup new || return
   took
-  echo; echo "DONE. Nothing was changed. Copy the backup files to your PC."
+  echo
+  echo "DONE. Nothing was changed. This is $(name_of $n). Copy the backup files to your PC."
   echo 1 > /sys/class/leds/thea1200:green:hdd/brightness 2>/dev/null
 }
 
-# $IMG: this machine's own backup, or stock.raw (put there from the PC)
+# Which backup to put back: sets IMG, or fails when the owner goes back. The five newest, and stock.raw if there is one.
+choose_backup() {
+  list=$( backups | head -n 5; [ -f $S/stock.raw ] && echo stock.raw )
+  set --
+  i=0
+  while read -r f; do
+    [ -n "$f" ] || continue
+    if [ "$f" = stock.raw ]; then set -- "$@" "The image stock.raw"; else set -- "$@" "$(name_of "$f")"; fi
+  done <<LIST
+$list
+LIST
+  set -- "$@" "Go back"
+  thea-menu --out /dev/tty1 --scene /scene.raw "Which one should be put back?" "$@"
+  i=$?
+  [ $i -ge 1 ] && [ $i -lt $# ] || return 1
+  IMG=$(echo "$list" | sed -n ${i}p)
+}
+
+# $IMG: the backup chosen in the menu, or stock.raw (put there from the PC)
 restore() {
   img=${IMG:-stock.raw}
-  step "checking the stick"
+  step "checking the backup file"
   # the .sha256 file starts with the checksum; the name after it does not matter, so a renamed backup keeps its own
-  [ "$(sha256sum $S/$img | cut -c1-64)" = "$(cut -c1-64 $S/$img.sha256 2>/dev/null)" ] ||
+  [ "$(sha256sum "$S/$img" | cut -c1-64)" = "$(cut -c1-64 "$S/$img.sha256" 2>/dev/null)" ] ||
     { fail "$img is damaged or has no checksum ($img.sha256)"; return; }
   nand install=1 || { fail "the NAND driver did not start"; return; }
   find_bad || return
-  thea-install --bad $B fits $S/$img || { fail "the image"; return; }
+  thea-install --bad $B fits "$S/$img" || { fail "the image"; return; }
   took
   confirm "The image is whole and fits this machine. Erase the NAND and restore it?" || { echo "DONE. Nothing was erased."; return 0; }
   step "erasing"
   thea-install --bad $B wipe || { fail "erase"; return; }
   step "writing your machine back"
-  thea-install --bad $B restore $S/$img || { fail "restore"; return; }
+  thea-install --bad $B restore "$S/$img" || { fail "restore"; return; }
   took
-  echo; echo "DONE. Remove the stick, unplug the power, plug it in again and press the power button."
+  echo; echo "DONE. Remove the stick, unplug the power, plug it in again, wait for the floppy light to stay on, then press the power button."
   echo 1 > /sys/class/leds/thea1200:green:hdd/brightness 2>/dev/null
 }
 
 # Linux is one whole-chip image, trapdoor-<version>.raw, installed by the same restore as a backup.
 # $LINUX: the one chosen in the menu; unattended, the last by name
 install() {
-  step "checking the stick"
+  step "checking the Linux image"
   img=$LINUX
   [ -n "$img" ] || for f in $S/trapdoor-*.raw; do img=${f##*/}; done
   [ -f "$S/$img" ] || { fail "there is no trapdoor-<version>.raw on the stick"; return; }
@@ -133,6 +196,7 @@ install() {
   [ "$(sha256sum $S/$img | cut -c1-64)" = "$(cut -c1-64 $S/$img.sha256 2>/dev/null)" ] ||
     { fail "$img is damaged or has no checksum ($img.sha256)"; return; }
   [ -f $S/authorized_keys ] || echo "note: no authorized_keys, so nobody will be able to log in over the network"
+  LABEL=$(stock_label)
   nand install=1 || { fail "the NAND driver did not start"; return; }
   find_bad || return
   thea-install --bad $B fits $S/$img || { fail "the image"; return; }
@@ -163,18 +227,65 @@ install() {
     rmmod ubifs; rmmod ubi
   fi
   took
-  echo; echo "DONE. Remove the stick, unplug the power, plug it in again and press the power button."
+  echo; echo "DONE. Remove the stick, unplug the power, plug it in again, wait for the floppy light to stay on, then press the power button."
   echo 1 > /sys/class/leds/thea1200:green:hdd/brightness 2>/dev/null
+}
+
+# Your own files, from the stock system on this machine to the stick. Nothing on the NAND is written.
+keep() {   # <file> <folder>: never over a file that is there, which may hold saved work
+  mkdir -p "$2" || return 1
+  t="$2/${1##*/}"
+  if [ -f "$t" ]; then echo "${1##*/} is already on the stick: left as it is"; return 0; fi
+  cp "$1" "$t.part" && mv "$t.part" "$t" && echo "copied ${1##*/}"
+}
+copy_from_stock() {
+  step "opening your stock system"
+  rmmod thea_nand_blk 2>/dev/null
+  modprobe thea_nand_blk dma=1 clk_hz=37500000 || { fail "the NAND driver did not start"; return; }
+  modprobe squashfs 2>/dev/null
+  mkdir -p /stock /sq
+  mount -t ext4 -o ro /dev/thea_rootfs /stock || { fail "no stock system was found on this machine"; return; }
+  top=${S%/trapdoor}/THEA1200
+
+  step "copying your Kickstart ROMs"
+  n=0
+  for f in /stock/usr/share/amiberry/kickstarts/*; do
+    [ -f "$f" ] || continue
+    keep "$f" $top/Kickstarts || { fail "cannot write to the stick"; return; }
+    n=$((n+1))
+  done
+  [ $n -gt 0 ] || { fail "no Kickstart ROMs were found"; return; }
+
+  step "copying your disk images"
+  R=/stock/usr/share/manhattan/resources.bod
+  thea-install squashfs $R > /tmp/squashfs || { fail "cannot read resources.bod"; return; }
+  : > /tmp/disks
+  while read -r off len; do
+    # a loop device set up by hand: the same few steps with BusyBox on the machine as on any Linux
+    L=$(losetup -f) && losetup -r -o $off $L $R 2>/dev/null && mount -t squashfs -o ro $L /sq ||
+      { echo "note: a part of resources.bod at $off would not open"; losetup -d $L 2>/dev/null; continue; }
+    find /sq -name '*.vhd' -o -name '*.uae' | while read -r f; do
+      keep "$f" $top/Disks && echo "$f" >> /tmp/disks
+    done
+    umount /sq; losetup -d $L 2>/dev/null
+  done < /tmp/squashfs
+  [ -s /tmp/disks ] || { fail "no disk images were copied"; return; }
+  sync || { fail "cannot write to the stick"; return; }
+  echo; echo "DONE. Your files are in THEA1200 on the stick. They are licensed to you: do not share them."
+}
+copy_files() {
+  copy_from_stock
+  umount /sq 2>/dev/null; umount /stock 2>/dev/null; rmmod thea_nand_blk 2>/dev/null
 }
 
 # run <job> <what to call it> <warning>: everything it says goes to the log and the serial port, and the TV shows how far it is
 run() {
   { echo "trapdoor $V"; $1; } 2>&1 | tee -a $S/install.log /dev/ttyS0 |
-    { thea-menu --progress --out /dev/tty1 --scene /scene.raw "$2" "$3"; cat > /dev/null; }   # whatever happens to the screen, the job runs on
+    { thea-menu --progress --stop /tmp/stop --out /dev/tty1 --scene /scene.raw "$2" "$3"; cat > /dev/null; }   # whatever happens to the screen, the job runs on
   sync
 }
 backing="Backing up your machine"; unchanged="Your machine is not changed. Do not unplug."
-restoring="Restoring your machine"; installing="Installing Linux"; keep="Do not unplug."
+restoring="Restoring your machine"; copying="Copying your files"; installing="Installing Linux"; keep="Do not unplug."
 
 if [ -f $S/BACKUP ]; then
   run backup_only "$backing" "$unchanged"
@@ -184,29 +295,36 @@ else
   while :; do
     # only what the stick can do is offered
     set -- "Back up this machine"
-    mine=$(my_backup)
-    [ -f $S/$mine ] && set -- "$@" "Restore your backup"
-    [ -f $S/stock.raw ] && set -- "$@" "Restore the image stock.raw"
+    [ -n "$(backups)" ] || [ -f $S/stock.raw ] && set -- "$@" "Restore a backup"
     for f in $S/trapdoor-*.raw; do
       [ -f "$f" ] && { f=${f##*/trapdoor-}; set -- "$@" "Install Linux ${f%.raw}"; }
     done
-    set -- "$@" "Finished"
+    set -- "$@" "Copy my Kickstarts and disks" "Finished"
     thea-menu --out /dev/tty1 --scene /scene.raw "Trapdoor $V. What would you like to do?" "$@"
     n=$?
     [ $n -ge 1 ] && [ $n -le $# ] || break
     eval "chosen=\${$n}"
     case $chosen in
-      "Back up"*) run backup_only "$backing" "$unchanged" ;;
-      "Restore your"*) IMG=$mine; run restore "$restoring" "$keep" ;;
-      "Restore the"*) IMG=stock.raw; run restore "$restoring" "$keep" ;;
+      "Back up"*)
+        before=$(backups | head -n 1)
+        run backup_only "$backing" "$unchanged"
+        thea-menu --out /dev/null "" "continue"
+        [ "$(backups | head -n 1)" != "$before" ] || continue        # stopped or failed: nothing more to offer
+        thea-menu --out /dev/tty1 --scene /scene.raw "Also copy your Kickstarts and disk images to the stick?" "Yes, copy them" "No"
+        [ $? -eq 1 ] || continue
+        run copy_files "$copying" "$unchanged" ;;
+      Copy*) run copy_files "$copying" "$unchanged" ;;
+      Restore*) choose_backup || continue; run restore "$restoring" "$keep" ;;
       Install*) LINUX=trapdoor-${chosen#Install Linux }.raw; run install "$installing" "$keep" ;;
       *) break ;;
     esac
     echo; echo "press Enter or a button for the menu"
     thea-menu --out /dev/null "" "continue"
   done
+  thea-menu --text --out /dev/tty1
   echo; echo "Finished. Remove the stick and unplug the power."
 fi
 sync
 umount /stick
+thea-menu --text --out /dev/tty1     # the shell must be seen, whichever way we got here
 shells

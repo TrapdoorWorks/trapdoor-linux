@@ -6,10 +6,15 @@
  *
  *   thea-menu --progress [--scene <picture>] [--fb <device>] <title> <warning>
  *
+ * The picture stays on the screen after a choice, so that nothing flashes between one screen and the next.
+ * "thea-menu --text --out <tty>" gives the screen back to the text console.
+ *
  * With --progress it shows how a long job is going instead: it reads the installer's output on standard input, shows the
  * step ("== ..."), a bar and the time left ("... N of M blocks (S s)", S for the last 256), and ends on DONE or, after
  * "FAILED: ...", STOPPED. While a step has no figures a block moves along the bar over a running clock, so that it is seen
  * to be alive. A line "ASK" stops all drawing until the next step: a question is about to be put on the screen.
+ * After a line "STOPPABLE", and until the next step, Esc or a button held down for two seconds makes the --stop <file>: the job
+ * looks for that file and gives up. Only jobs that have nothing half-written say the word.
  * Without a picture the lines are passed on to --out as they come.
  *
  * The exit status is the number of the item chosen, counting from 1; 100 if the menu could not run.
@@ -25,6 +30,7 @@
  */
 #define _GNU_SOURCE
 #include <ctype.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <linux/fb.h>
 #include <linux/input.h>
@@ -133,8 +139,8 @@ static void box(int x, int y, int w, int h, uint32_t colour)
 /* one line of up to n letters, its middle in the middle of the screen; "bands" colours it like the splash */
 static void line(const char *s, int n, int y, int size, uint32_t colour, int bands)
 {
-	static const uint32_t STOPS[] = { 0xffee77, 0xffcc44, 0xffaa22, 0xff8822, 0xff6622, 0xee4433, 0xcc2255, 0xaa2277,
-					   0x882299, 0x6633aa, 0x4444bb, 0x2266cc, 0x1188cc };
+	static const uint32_t STOPS[] = { 0xdd2f25, 0xe6471a, 0xe66214, 0xe7810e, 0xe49a0a, 0xe3b709, 0xe3c908,
+					   0xbfc910, 0xa4c31e, 0x5ea94b, 0x298488, 0x155fa4, 0x0a4cc3 };
 	int x = LEFT + (WIDE - (n * 6 - 1) * size) / 2;
 	for (int k = 0; k < n; k++, x += 6 * size) {
 		int c = toupper((unsigned char)s[k]);
@@ -172,13 +178,16 @@ static void present(void)
 	}
 }
 
+static int too_short;      /* the hold item was only tapped */
+
 static void paint(const char *title, char **item, int count, int at, int hold, int percent)
 {
 	memcpy(canvas, scene, SW * SH * 4);
 	line("TRAPDOOR", 8, TOP + 22, 6, 0, 1);
 	int y = words(title, 32, TOP + 90, 3, 0xaaa4b6) + 14;
-	for (int i = 0; i < count; i++, y += 38) {
-		if (i == at) box(LEFT + 24, y - 8, WIDE - 48, 37, i == hold ? 0xee4433 : 0xffaa22);
+	int gap = count > 5 ? 30 : 38;
+	for (int i = 0; i < count; i++, y += gap) {
+		if (i == at) box(LEFT + 24, y - 5 - gap / 13, WIDE - 48, gap - 1, i == hold ? 0xee4433 : 0xffaa22);
 		int n = strlen(item[i]);
 		line(item[i], n > 30 ? 30 : n, y, 3, i == at ? 0x0f0d14 : 0xf0eee6, 0);
 	}
@@ -187,8 +196,9 @@ static void paint(const char *title, char **item, int count, int at, int hold, i
 		box(LEFT + 60, TOP + HIGH - 48, (WIDE - 120) * percent / 100, 18, 0xee4433);
 		line("keep holding", 12, TOP + HIGH - 24, 2, 0xf0eee6, 0);
 	} else {
-		const char *help = !devs ? "plug in a mouse, pad or keyboard" : at == hold ? "hold the button to choose" : "up and down, then press";
-		line(help, strlen(help), TOP + HIGH - 30, 2, 0x8c8698, 0);
+		const char *help = !devs ? "plug in a mouse, pad or keyboard" : at != hold ? "up and down, then press" :
+				    too_short ? "too short: keep it held down" : "keep Enter or a button held down";
+		line(help, strlen(help), TOP + HIGH - 30, 2, at == hold ? 0xffcc44 : 0x8c8698, 0);
 	}
 	present();
 }
@@ -209,9 +219,40 @@ static void draw(const char *title, char **item, int count, int at, int hold, in
 	fflush(out);
 }
 
+/* what one event asks for */
+enum { NOTHING, UP, DOWN, PRESS, RELEASE };
+
+static int meaning(struct dev *d, const struct input_event *e)
+{
+	static int moved;
+	if (e->type == EV_KEY) {
+		if (e->value == 2) return NOTHING;       /* a key repeating */
+		if (e->code == KEY_UP) return e->value ? UP : NOTHING;
+		if (e->code == KEY_DOWN) return e->value ? DOWN : NOTHING;
+		if (e->code == KEY_ENTER || e->code == KEY_KPENTER || e->code == KEY_SPACE || (e->code >= BTN_MISC && e->code < KEY_OK))
+			return e->value ? PRESS : RELEASE;
+	} else if (e->type == EV_REL && e->code == REL_Y) {
+		moved += e->value;
+		if (moved >= MOUSE) { moved = 0; return DOWN; }
+		if (moved <= -MOUSE) { moved = 0; return UP; }
+	} else if (e->type == EV_ABS && e->code == ABS_HAT0Y) {
+		int was = d->hat;
+		d->hat = e->value < 0 ? -1 : e->value > 0;
+		if (d->hat != was && d->hat) return d->hat < 0 ? UP : DOWN;
+	} else if (e->type == EV_ABS && e->code == ABS_Y) {
+		int quarter = (d->hi - d->lo) / 4, was = d->zone;
+		d->zone = e->value < d->lo + quarter ? -1 : e->value > d->hi - quarter;
+		if (d->zone != was && d->zone) return d->zone < 0 ? UP : DOWN;
+	}
+	return NOTHING;
+}
+
 /* ---------------------------------------------------------------- how a long job is going */
 
 enum { WORKING, DONE, STOPPED };
+
+static const char *under;       /* a line at the foot of the screen while a job runs, and how much of it is held */
+static int filled;
 
 /* "seconds" is how long the step has run, "tick" moves the block along when there is no percentage */
 static void job(const char *title, const char *step, int percent, int left, const char *note, int state, const char *said,
@@ -240,6 +281,10 @@ static void job(const char *title, const char *step, int percent, int left, cons
 			line(text, strlen(text), TOP + 274, 2, 0x8c8698, 0);
 		}
 		words(note, 44, TOP + HIGH - 62, 2, 0xffcc44);
+		if (under) {
+			if (filled > 0) box(LEFT + 60, TOP + HIGH - 36, (WIDE - 120) * filled / 100, 24, 0x772222);
+			line(under, strlen(under), TOP + HIGH - 31, 2, filled >= 0 ? 0xf0eee6 : 0x8c8698, 0);
+		}
 	} else {
 		const char *big = state == DONE ? "DONE" : "STOPPED";
 		line(big, strlen(big), TOP + 150, 9, state == DONE ? 0x77cc55 : 0xee4433, 0);
@@ -271,19 +316,68 @@ static int next_line(char *l, size_t size, int wait)
 	}
 }
 
+#define STOP_MS 2000
+
+/* 0 to 100 while a button is held, 100 when it has been held long enough, -1 when none is */
+static int stop_button(long long *held, const char *only)
+{
+	static long long looked;
+	if (ms() - looked > 1000) { find_devices(only); looked = ms(); }
+	for (int k = 0; k < devs; k++) {
+		struct input_event e;
+		ssize_t n;
+		while ((n = read(dev[k].fd, &e, sizeof e)) == sizeof e) {
+			int what = meaning(&dev[k], &e);
+			if (e.type == EV_KEY && e.code == KEY_ESC && e.value != 2) what = e.value ? PRESS : RELEASE;
+			if (what == PRESS && !*held) *held = ms();
+			else if (what == RELEASE) *held = 0;
+		}
+		if (n <= 0 && !only && n < 0 && errno != EAGAIN) {      /* unplugged */
+			close(dev[k].fd);
+			dev[k--] = dev[--devs];
+			*held = 0;
+		}
+	}
+	if (!*held) return -1;
+	long long t = ms() - *held;
+	return t >= STOP_MS ? 100 : t * 100 / STOP_MS;
+}
+
+static void let_go_of_devices(void)
+{
+	while (devs) close(dev[--devs].fd);     /* a question may come next, and needs them */
+}
+
 /* follows the installer's output until it ends; the full text is for the log, this shows only what matters */
-static void follow(const char *title, const char *note)
+static void follow(const char *title, const char *note, const char *stop, const char *only)
 {
 	char l[256], step[128] = "starting", said[200] = "";
 	int percent = -1, left = -1, state = WORKING, asked = 0, got;
-	long long began = ms();
+	long long began = ms(), held = 0;
+	int stoppable = 0, dirty = 1, holding = -1;
 	for (;;) {
-		if (fb && !asked)
+		if (stoppable == 1) {
+			int now = stop_button(&held, only);
+			if (now != holding) { holding = now; dirty = 1; }
+			if (now == 100) {
+				FILE *f = fopen(stop, "w");
+				if (f) fclose(f);
+				stoppable = 2;                  /* asked: wait for the job to say so */
+				let_go_of_devices();
+				dirty = 1;
+			}
+		}
+		if (fb && !asked && (dirty || percent < 0)) {
+			under = stoppable == 2 ? "stopping" : stoppable != 1 ? NULL : holding >= 0 ? "keep holding to stop" : "to stop, hold Esc or a button";
+			filled = stoppable == 1 ? holding : -1;
 			job(title, step, percent, left, note, WORKING, said, (ms() - began) / 1000, ms() - began);
-		/* only the moving block needs drawing when nothing is said */
-		got = next_line(l, sizeof l, fb && !asked && percent < 0 ? 200 : -1);
+			dirty = 0;
+		}
+		/* with nothing to animate or watch, sleep until something is said */
+		got = next_line(l, sizeof l, fb && !asked && stoppable == 1 ? 100 : fb && !asked && percent < 0 ? 200 : -1);
 		if (got < 0) break;
 		if (!got) continue;
+		dirty = 1;
 		if (!fb) { fprintf(out, "%s\n", l); fflush(out); continue; }
 		l[strcspn(l, "\r")] = 0;
 		unsigned done, all, seconds;
@@ -291,8 +385,13 @@ static void follow(const char *title, const char *note)
 		if (!strncmp(l, "== ", 3)) {
 			snprintf(step, sizeof step, "%.127s", l + 3);
 			percent = left = -1;
-			asked = 0;
+			asked = stoppable = 0;
+			held = 0;
+			holding = -1;
+			let_go_of_devices();
 			began = ms();
+		} else if (!strcmp(l, "STOPPABLE")) {
+			stoppable = stop != NULL;
 		} else if (!strcmp(l, "ASK")) {
 			asked = 1;
 		} else if (!strncmp(l, "FAILED: ", 8)) {
@@ -306,47 +405,28 @@ static void follow(const char *title, const char *note)
 		}
 	}
 	if (state == WORKING) { snprintf(said, sizeof said, "it ended early. send install.log from the stick."); state = STOPPED; }
+	let_go_of_devices();
+	under = NULL;
 	if (fb) job(title, step, percent, left, note, state, said, 0, 0);
-}
-
-/* what one event asks for */
-enum { NOTHING, UP, DOWN, PRESS, RELEASE };
-
-static int meaning(struct dev *d, const struct input_event *e)
-{
-	static int moved;
-	if (e->type == EV_KEY) {
-		if (e->value == 2) return NOTHING;       /* a key repeating */
-		if (e->code == KEY_UP) return e->value ? UP : NOTHING;
-		if (e->code == KEY_DOWN) return e->value ? DOWN : NOTHING;
-		if (e->code == KEY_ENTER || e->code == KEY_KPENTER || e->code == KEY_SPACE || (e->code >= BTN_MISC && e->code < KEY_OK))
-			return e->value ? PRESS : RELEASE;
-	} else if (e->type == EV_REL && e->code == REL_Y) {
-		moved += e->value;
-		if (moved >= MOUSE) { moved = 0; return DOWN; }
-		if (moved <= -MOUSE) { moved = 0; return UP; }
-	} else if (e->type == EV_ABS && e->code == ABS_HAT0Y) {
-		int was = d->hat;
-		d->hat = e->value < 0 ? -1 : e->value > 0;
-		if (d->hat != was && d->hat) return d->hat < 0 ? UP : DOWN;
-	} else if (e->type == EV_ABS && e->code == ABS_Y) {
-		int quarter = (d->hi - d->lo) / 4, was = d->zone;
-		d->zone = e->value < d->lo + quarter ? -1 : e->value > d->hi - quarter;
-		if (d->zone != was && d->zone) return d->zone < 0 ? UP : DOWN;
-	}
-	return NOTHING;
 }
 
 int main(int argc, char **argv)
 {
 	int i = 1, hold = -1;
-	const char *only = NULL, *tty = NULL, *art = NULL, *device = "/dev/fb0";
+	if (argc == 4 && !strcmp(argv[1], "--text") && !strcmp(argv[2], "--out")) {
+		FILE *tty = fopen(argv[3], "w");
+		if (!tty) return FAILED;
+		ioctl(fileno(tty), KDSETMODE, KD_TEXT);
+		return 0;
+	}
+	const char *only = NULL, *tty = NULL, *art = NULL, *device = "/dev/fb0", *stop = NULL;
 	int progress = argc > 1 && !strcmp(argv[1], "--progress");
 	if (progress) i = 2;
 	for (; i + 1 < argc && !strncmp(argv[i], "--", 2); i += 2) {
 		if (!strcmp(argv[i], "--hold")) hold = atoi(argv[i + 1]) - 1;
 		else if (!strcmp(argv[i], "--out")) tty = argv[i + 1];
 		else if (!strcmp(argv[i], "--dev")) only = argv[i + 1];
+		else if (!strcmp(argv[i], "--stop")) stop = argv[i + 1];
 		else if (!strcmp(argv[i], "--scene")) art = argv[i + 1];
 		else if (!strcmp(argv[i], "--fb")) device = argv[i + 1];
 		else return FAILED;
@@ -357,7 +437,7 @@ int main(int argc, char **argv)
 		/* never give up: the job writing to this pipe would be cut off with it */
 		out = tty ? fopen(tty, "w") : NULL;
 		if (!out) out = stdout;
-		follow(argv[i], argv[i + 1]);
+		follow(argv[i], argv[i + 1], stop, only);
 		return 0;
 	}
 	const char *title = argv[i++];
@@ -388,15 +468,17 @@ int main(int argc, char **argv)
 					at = (at + (what == UP ? count - 1 : 1)) % count;
 					held = 0;
 					armed = -1;
+					too_short = 0;
 					redraw = 1;
 				} else if (what == PRESS) {
 					armed = at;
+					too_short = 0;
 					if (at == hold) { held = ms(); redraw = 1; }
 				} else if (what == RELEASE) {
 					/* a button still down from the menu before counts for nothing: only a press seen here */
 					if (armed == at && at != hold) goto chosen;
 					armed = -1;
-					if (held) { held = 0; redraw = 1; }
+					if (held) { held = 0; too_short = 1; redraw = 1; }
 				}
 			}
 			if ((n == 0 && !only) || (n < 0 && (p[k].revents & (POLLERR | POLLHUP)) && !only)) {
@@ -424,6 +506,5 @@ int main(int argc, char **argv)
 chosen:
 	fprintf(out, "\033[2J\033[H");
 	fflush(out);
-	if (fb) ioctl(fileno(out), KDSETMODE, KD_TEXT);
 	return at + 1;
 }

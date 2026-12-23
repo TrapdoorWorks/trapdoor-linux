@@ -10,7 +10,7 @@ import lzma, os, shutil, stat, subprocess, sys, tempfile, time
 
 WANT = """leds-gpio display-connector sun8i_tcon_top sun8i-mixer sun4i-tcon sun8i-drm-hdmi sun4i-drm
 phy-sun4i-usb phy-sun50i-usb3 sunxi musb_hdrc xhci-plat-hcd dwc3 ehci-platform ohci-platform usb-storage uas sd_mod usbhid hid-generic
-thea_nand_blk ubi ubifs lzo lzo-rle vfat nls_cp437 nls_ascii nls_utf8""".split()
+thea_nand_blk ubi ubifs lzo lzo-rle vfat nls_cp437 nls_ascii nls_utf8 squashfs""".split()
 
 def name(p): return os.path.basename(p)[:-3].replace('-', '_')
 
