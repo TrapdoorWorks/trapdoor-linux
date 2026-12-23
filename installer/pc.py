@@ -57,7 +57,7 @@ def stick(a):
         if b'PRIVATE KEY' in key: sys.exit('%s is a private key: give the public one (.pub)' % a.key)
         with open(os.path.join(out, 'authorized_keys'), 'wb') as f: f.write(key.replace(b'\r\n', b'\n'))
     if a.erase: open(os.path.join(out, 'ERASE'), 'w').close()
-    print('%s is ready. The installer will %s.' % (out, ('ERASE THE NAND AND RESTORE THE IMAGE' if a.restore else 'ERASE THE NAND AND INSTALL') if a.erase else 'only check'))
+    print('%s is ready. The installer will %s.' % (out, ('ERASE THE NAND AND RESTORE THE IMAGE' if a.restore else 'ERASE THE NAND AND INSTALL') if a.erase else 'show its menu and erase nothing unasked'))
 
 def boot(a):
     paths = [os.path.join(a.system, n) for n in ('u-boot-fel.bin', 'Image', 'installer.cpio.xz', 'thea1200.dtb')]

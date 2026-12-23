@@ -33,7 +33,8 @@ If you have a full-page image of your machine (4096 blocks of 64 pages of 2176 b
 
     python installer/pc.py stick <system dir> <stick> --restore <image>
 
-Then step 2, and "Restore from the stick". Every block is read back. Blocks that are all
+Then step 2, and "Restore the image stock.raw". (A backup the installer made itself needs none of this: the menu
+offers "Restore your backup".) Every block is read back. Blocks that are all
 zeros or all blank in the image are left erased.
 
 If a block is bad on the machine now but the image has data for it, that data moves to a spare pair of blocks: the stock
