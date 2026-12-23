@@ -1,7 +1,12 @@
 # Root file system
 
-`files/` is laid over a Debian 13 root. The startup ramdisk (`boot/ramdisk`) mounts that root and changes nothing in it,
-so every service is a file here.
+    rootfs/build.sh <work directory> <kernel/build.sh's out directory> <out.tar.gz>
 
-Not here yet: the script that builds the Debian root, building the programs in `tools/`, the console font, a user with
-sudo, and the SSH server's setup. SSH keys for root are read from `boot/authorized_keys` on a USB stick.
+Makes a Debian 13 tree: the packages in `packages.txt`, the services in `files/`, the programs from `tools/` and the kernel
+modules. The startup ramdisk (`boot/ramdisk`) mounts it and changes nothing in it. Debian's second stage (`/finish.sh`)
+runs on the machine; the installer will do that, and is not written yet.
+
+SSH takes keys only: put `boot/authorized_keys` on a USB stick. The keys open root and the ordinary user (default `guru`),
+which has sudo and no password until you set one.
+
+Open: the screen and serial shells are root without a password. Amiberry is not installed by this build yet.

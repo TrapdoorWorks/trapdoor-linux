@@ -1,0 +1,18 @@
+# Debian 13 arm64 packages wanted on top of the minimal base (apt, perl-base and passwd come with it). One per line.
+busybox-static        # /sbin/init and the startup scripts
+kmod                  # loading kernel modules
+udev                  # device rules for keyboards and game controllers
+ca-certificates       # HTTPS
+dropbear-bin          # SSH server
+openssh-sftp-server   # copying files from a PC
+sudo                  # administration as the ordinary user
+console-setup-linux   # the large console font
+iproute2              # ip
+iputils-ping          # ping
+curl                  # downloads
+nano                  # editor
+less                  # reading files
+alsa-utils            # sound: playing and testing
+htop                  # what is running
+procps                # ps, free, uptime
+unzip                 # archives

@@ -7,6 +7,10 @@ start_ssh() {
   pgrep dropbear >/dev/null 2>&1 && { keep_root; return; }
   mkdir -p /root/.ssh /etc/dropbear; chmod 700 /root/.ssh
   [ -f $B/authorized_keys ] && cp $B/authorized_keys /root/.ssh/authorized_keys && chmod 600 /root/.ssh/authorized_keys
+  # the same keys let the ordinary user (the first member of the sudo group) in
+  u=$(sed -n 's/^sudo:[^:]*:[^:]*:\([^,]*\).*/\1/p' /etc/group)
+  [ -f $B/authorized_keys ] && [ -n "$u" ] && [ -d /home/$u ] &&
+    mkdir -p /home/$u/.ssh && cp $B/authorized_keys /home/$u/.ssh/authorized_keys && chown -R $u:$u /home/$u/.ssh && chmod 700 /home/$u/.ssh
   /usr/sbin/dropbear -R -s -p 22 && log "ssh server started (key login only)" && keep_root
 }
 # a plain-file root on trial has now shown it works
