@@ -309,5 +309,5 @@ jobs:
           name: system
           path: out/
           if-no-files-found: error
-          compression-level: 0
+          compression-level: 6      # trapdoor.raw is mostly blank space past what is written
           retention-days: 14
