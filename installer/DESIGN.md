@@ -1,6 +1,6 @@
 # Installer design: something an owner can run with confidence
 
-Status: a design. Most of it is not built. What exists today is described in [README.md](README.md).
+Status: a design, partly built. What exists today is described in [README.md](README.md).
 
 ## Who it is for
 
@@ -62,9 +62,9 @@ A short result file in plain words is written to the stick, apart from the detai
 |---|---|
 | NAND backup, verified | proven on one machine |
 | Restore of a whole-chip image | proven on one machine |
-| Starting it from the PC | `start.cmd` or `start.sh`; `sunxi-fel` is not packed with the build yet |
-| Confirmation on the PC | an `ERASE` file on the stick, and a second run |
-| Light patterns | only "solid" after a finished install or restore |
+| Starting it from the PC | `start.cmd` or `start.sh`, with `sunxi-fel` in the download |
+| Confirmation | on the machine's screen, by holding a button |
+| Light patterns | only "solid" after a finished install, update or restore |
 | Fitting a backup around blocks that are bad now | proven on one machine with 21 pairs moved |
 | Plain result file | only a log |
 | Windows USB driver for FEL | the owner has to install it themselves |
@@ -80,23 +80,18 @@ A short result file in plain words is written to the stick, apart from the detai
 
 ## The menu, and the owner's own files
 
-The installer's menu is on the machine's own screen (`thea-menu`): back up, restore, install, finished. It is driven by the
-mouse or gamepad the machine comes with, or a keyboard, and anything that erases needs a button held down. Written and
-tested on a PC; not yet tried on a machine.
+The installer's menu is on the machine's own screen (`thea-menu`): back up, restore, update, install, copy the owner's
+files, finished. It is driven by the mouse or gamepad the machine comes with, or a keyboard, and anything that erases
+needs a button held down. It shows how far each job is.
 
-Still to add:
-
-- **Copy this machine's files to the stick** (Kickstart ROMs, the system and work disk images in `resources.bod`): offered
-  after a backup, and from the menu for any backup file. Into a folder of their own. A failure leaves the backup good.
-- **After installing Linux, offer to put those files into Amiberry**, with a configuration that uses them.
-- A progress bar and the time left.
+Still to add: after installing Linux, offer to put the copied files into Amiberry, with a configuration that uses them.
 
 These files are only ever copied from an owner's machine to the owner's stick. They never go into this repository, its
 builds or anything handed out.
 
 ## Order of work
 
-1. Try the menu on a machine.
-2. Copying the owner's files, and putting them into Amiberry.
+1. Confirm an update, and the fall back to the old system, on a machine.
+2. Putting the owner's files into Amiberry.
 3. Lights and the result file.
 4. Pictures and a written guide.

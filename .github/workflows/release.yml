@@ -108,3 +108,15 @@ jobs:
           gh release create "v$V" trapdoor-$V-pc.zip trapdoor-$V-install.zip trapdoor-$V-update.zip SHA256SUMS.txt \
             --title "Trapdoor Linux $V" $FLAGS \
             --notes "Unzip the pc file on your computer and read START-HERE.txt. To install, unzip the install file onto a USB stick; to update a machine that already runs Trapdoor, the update file."
+      # the VERSION file names the last release, so that the builds after it carry its number; not for a pre-release
+      - name: Record the version
+        if: ${{ !inputs.prerelease && !contains(needs.version.outputs.version, '-') }}
+        env:
+          V: ${{ needs.version.outputs.version }}
+        run: |
+          set -e
+          git fetch -q origin main && git checkout -q -B main origin/main
+          echo "$V" > VERSION
+          git diff --quiet VERSION && exit 0
+          git commit -q -m "VERSION $V" VERSION
+          git push -q origin main

@@ -1,7 +1,7 @@
 #!/bin/busybox sh
 # Installer ramdisk, started from a PC over FEL (installer/start.cmd, start.sh). It reads the folder "trapdoor" on a USB stick and shows
 # a menu on the TV (thea-menu): back up the NAND to the stick, restore that backup or another whole-chip image (stock.raw),
-# or install Linux (trapdoor.raw). Reports go to the screen, the serial port and trapdoor/install.log. Nothing is erased before a button has been
+# install Linux (trapdoor-<version>.raw), update it (trapdoor-<version>.update) or copy the owner's Kickstarts and disks. Reports go to the screen, the serial port and trapdoor/install.log. Nothing is erased before a button has been
 # held down to say so. Before an install erases anything, the whole NAND is backed up to the stick.
 # Without the menu, for working over the serial port: a file called ERASE in the folder says yes in advance (restore if
 # there is a stock.raw, otherwise install), and one called BACKUP makes a backup and stops.

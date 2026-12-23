@@ -16,4 +16,7 @@ Comments in the driver that point to `docs/nand/...` refer to research notes tha
 
 - udev hot-plug (needs `INOTIFY_USER`)
 - tests for the NAND driver
-- the NAND read errors seen under load are not explained yet
+
+## NAND read clock
+
+Read errors seen when hot came from reading at 75 MHz. Everything here reads at 37.5 MHz, which passed a hot test.

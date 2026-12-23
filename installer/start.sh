@@ -20,9 +20,12 @@ RESTORE        ERASES the machine, then puts your backup back.
   On the stick:  your backup-....raw and .sha256 files in the trapdoor folder.
   Only the backup made on this machine is offered.
 
-INSTALL LINUX  ERASES the machine. Not yet tried on a real machine.
+INSTALL LINUX  ERASES the machine.
   On the stick:  the install download unzipped, and another 600 MB free.
   It backs the machine up first if the stick has no backup of it.
+
+UPDATE LINUX   Erases nothing. Only for a machine that already runs Trapdoor.
+  On the stick:  the update download unzipped.
 
 THEN:
   1. Put the stick in the machine, with a screen and a mouse, pad or keyboard.

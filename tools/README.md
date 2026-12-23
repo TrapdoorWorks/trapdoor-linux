@@ -4,4 +4,4 @@
 - `thea-button.c`: the rear button, short press shuts down, long press restarts
 - `bigfont.c`: a 16x32 console font
 
-Build each with `aarch64-linux-gnu-gcc -O2 -Wall -static -pthread -o name name.c`. The root build does not do this yet.
+`rootfs/build.sh` builds them into the system. By hand: `aarch64-linux-gnu-gcc -O2 -Wall -static -pthread -o name name.c`.

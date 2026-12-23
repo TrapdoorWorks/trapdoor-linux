@@ -6,4 +6,4 @@ For U-Boot v2026.10. U-Boot is GPL-2.0 and these changes keep that licence.
 - `0002-spl-nand-4-user-bytes.patch`: only for the first stage (boot0); 4 user bytes per ECC step, as the image tool writes them
 - `new/`: the files the first patch refers to, to be copied into the U-Boot tree
 
-The configuration and the build script are not here yet.
+`boot/build.sh` sets the configuration and builds it.

@@ -16,6 +16,6 @@
 
 - BL31 and the boot command still print debug output.
 
-## Not here yet
+## Elsewhere
 
-The splash screen, and the tools that write the startup image and the chain to the NAND.
+The splash screen is in `splash/`. The tool that writes the startup image and the chain to the NAND is `installer/thea-install.c`.

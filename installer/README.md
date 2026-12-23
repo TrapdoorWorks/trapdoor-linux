@@ -1,7 +1,7 @@
 # Installer
 
-**It erases the whole NAND.** The backup, restoring a whole-chip image and the check-only run have been done on one
-machine. **Installing Linux has not been run yet.**
+**Installing and restoring erase the whole NAND.** Backup, restore and install have been done on one machine.
+**Updating has not been confirmed on a machine yet.**
 
 Download `trapdoor-<version>-pc` and `trapdoor-<version>-install` (or `-update`) from a release or a build. The first holds `START-HERE.txt`, the steps for an owner:
 `windows` (`start.cmd`, `sunxi-fel.exe`, the driver tool), `linux` (`start.sh`, `sunxi-fel`) and `boot` (what either one
@@ -14,8 +14,6 @@ sends) stay together on the PC. The second holds the `trapdoor` folder for an ex
 4. Choose from the menu on the screen with the mouse, the gamepad or a keyboard. Nothing is erased until a button has
    been held down on "Yes" for three seconds. Reports go to the screen and to `trapdoor/install.log` on the stick.
 
-**The menu and the Linux image have been tested on a PC only**, not yet on a machine.
-
 To work without the menu (over a serial adapter): an empty file called `ERASE` in the folder says yes in advance, one
 called `BACKUP` makes a backup and stops.
 
@@ -23,8 +21,8 @@ called `BACKUP` makes a backup and stops.
 
 The image is named for its version (`trapdoor-0.1.0-1a2b3c4.raw`), and the menu offers each one it finds on the stick.
 `VERSION` at the top of the repository holds the number; a build adds its commit (`0.1.0+1a2b3c4`), shown on the menu, in
-`install.log`, in a backup's `.details`, in `START-HERE.txt` and in `/etc/thea-root` on the installed system. Pushing the
-tag `v<number>` publishes the download as a release.
+`install.log`, in a backup's `.details`, in `START-HERE.txt` and in `/etc/thea-root` on the installed system. A release is made
+by running the **Release** workflow from the Actions tab, which also records its number in `VERSION`.
 
 ## What installing writes
 
@@ -37,8 +35,9 @@ next good block; boot0 and U-Boot have spare copies.
 
 Before an install erases anything, the installer saves the whole NAND to the stick as `trapdoor/backup-<id>.raw`
 (570 MB; `<id>` is the SoC's serial number). It already does this on the check-only run. Copy the file somewhere safe: it
-is the way back, and it holds that machine's own software, so it is not for sharing. A backup already on the stick is
-checked and kept, never replaced. To take only a backup, choose it in the menu.
+is the way back, and it holds that machine's own software, so it is not for sharing. "Back up this machine" always makes a
+new one, numbered `-2`, `-3` and so on; none is written over. An install is content with the newest one, after checking
+it. Holding Esc or a button stops a backup; nothing is left behind.
 
 Bit errors found on the way are corrected in the file. Pages in a format the tool cannot check (boot0 among them) are
 saved as repeated reads agreed, and listed in `backup-<id>.raw.unchecked`. The counts are in `backup-<id>.raw.details`.
@@ -48,8 +47,8 @@ areas the stock system keeps for itself), with the same partition contents as th
 ## Restoring a whole-chip image
 
 If you have a full-page image of your machine (4096 blocks of 64 pages of 2176 bytes), put it in the `trapdoor` folder
-as `stock.raw`, with its SHA-256 in `stock.raw.sha256`. Then choose "Restore the image stock.raw" in the menu. (A backup
-the installer made itself needs none of this: the menu offers "Restore your backup".) Every block is read back. Blocks
+as `stock.raw`, with its SHA-256 in `stock.raw.sha256`. Then choose "Restore a backup" and "The image stock.raw". (A backup
+the installer made itself needs none of this: "Restore a backup" lists them.) Every block is read back. Blocks
 that are all zeros or all blank in the image are left erased.
 
 If a block is bad on the machine now but the image has data for it, that data moves to a spare pair of blocks: the stock
@@ -60,6 +59,19 @@ boot0 is written last. Once the stock system is back the machine no longer start
 
 On the machine it was tried on (stock 1.0.5, five bad blocks) the erase and restore took about ten minutes and the
 stock system then started. A serial adapter left connected kept it from starting; disconnect it first.
+
+## Updating
+
+`trapdoor-<version>.update` is one squashfs: the system, the splash and the kernel's startup image. "Update Linux" puts
+the new system beside the one on the machine, sharing unchanged files, brings accounts, passwords, SSH keys, `/home` and
+`/root` across, and writes the new kernel. Programs added with `apt` are not carried over. If there is not room for both,
+nothing is changed. A new system that never comes up gives way to the old one on the next start; a bad kernel would still
+need FEL.
+
+## Your Kickstarts and disks
+
+On a machine with the stock system, "Copy my Kickstarts and disks" copies them to `THEA1200` on the stick. The NAND is
+not written. They are licensed to their owner and not for sharing.
 
 ## Bad blocks
 
@@ -82,7 +94,9 @@ you can run the installer again.
 | `THIRD-PARTY.txt` | licence notes for what the build packs from others (Zadig, sunxi-fel) |
 | `init` | the installer ramdisk's script |
 | `thea-install.c` | erases and writes the NAND |
-| `thea-menu.c` | the menu on the screen |
+| `thea-menu.c` | the menu and progress screens |
+| `scene.raw.xz` | the picture they are drawn on |
+| `zadig.png` | what to choose in Zadig |
 | `test.sh` | runs `thea-install` against a file that stands in for the chip |
 
 Still to come: one guided program on the PC.

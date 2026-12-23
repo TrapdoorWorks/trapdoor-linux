@@ -2,7 +2,7 @@
 
 A small Linux system for the THEA1200 computer (Allwinner H6, 512 MB RAM, 512 MB NAND), built to run an Amiga emulator and to be usable as a Linux machine.
 
-**Status: not ready for anyone to install.** This repository is being filled as each part proves itself on real hardware. There is no release yet.
+**Status: early.** [Releases](../../releases) are published, but they have been tried on very few machines, installing needs the case open, and the [checklist](docs/release-checklist.md) still has open items. Keep your backup.
 
 This is an independent project. It is not made or endorsed by the maker of the THEA1200 or by any owner of the Amiga or Commodore names.
 
@@ -14,16 +14,17 @@ This is an independent project. It is not made or endorsed by the maker of the T
 | `boot/` | boot loader, device tree, startup ramdisk |
 | `rootfs/` | how the Debian system is built, and its services |
 | `tools/` | programs that run on the machine |
-| `installer/` | backup, install and restore, run from a PC |
+| `splash/` | the picture shown at startup and the program that zooms into it |
+| `installer/` | backup, restore, install and update, started from a PC |
 | `docs/` | user and developer documentation |
 
 ## Building
 
-`.github/workflows/build.yml` builds the boot chain, kernel, root file system and startup ramdisk on every push, and keeps the results with the run for 14 days. The kernel and boot chain are rebuilt only when their sources change. Each folder's README says how to run its part yourself.
+`.github/workflows/build.yml` builds the boot chain, kernel, root file system, startup ramdisk and the downloads on every push to `main` that changes more than documents, and keeps the results with the run for 14 days. The kernel and boot chain are rebuilt only when their sources change. `release.yml` is run by hand from the Actions tab: it builds, tags and publishes. Each folder's README says how to run its part yourself.
 
 ## What is never in this repository
 
-Kickstart ROMs, stock firmware, NAND dumps and other people's artwork. You supply your own Kickstart ROMs.
+Kickstart ROMs, stock firmware and NAND dumps. You supply your own Kickstart ROMs. The startup and installer pictures are this project's own drawings, but they show a Commodore badge and A1200 lettering, which belong to their owners.
 
 ## Licence
 
