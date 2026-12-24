@@ -150,6 +150,22 @@ printf '0\n2\n4\n6\n' > "$W/bad4"
 "$W/thea-install" --bad "$W/bad4" --chip "$W/chip" fits "$W/one" && fail "installed with no block for boot0"
 printf '482\n498\n' > "$W/bad4"
 "$W/thea-install" --bad "$W/bad4" --chip "$W/chip" fits "$W/one" && fail "installed with no whole U-Boot"
+
+# any pattern of bad blocks: thousands against the placement alone, then whole installs read back as the machine would
+gcc -O2 -Wall -Werror -I"$REPO/kernel/nand/ftl" -o "$W/test-bad" "$HERE/test-bad.c" "$REPO/kernel/nand/ftl/thea_nand.c"
+"$W/test-bad" fit 20000 || fail "placing around bad blocks"
+for seed in $(seq 1 ${INSTALLS:-25}); do
+  "$W/test-bad" pattern $seed > "$W/bad5"
+  head -c $((4096 * B)) /dev/zero | tr '\0' '\377' > "$W/chip"
+  # every other one is marked on the chip, as from the factory; the rest are only listed
+  for b in $(sed -n '1~2p' "$W/bad5"); do dd if=/dev/zero of="$W/chip" bs=$B seek=$b count=1 conv=notrunc status=none; done
+  "$W/thea-install" --bad "$W/bad5" --chip "$W/chip" scan "$W/bad6" > /dev/null || fail "scan, pattern $seed"
+  "$W/thea-install" --bad "$W/bad6" --chip "$W/chip" wipe > /dev/null || fail "wipe, pattern $seed"
+  "$W/thea-install" --bad "$W/bad6" --chip "$W/chip" restore "$W/one" > "$W/inst.log" || fail "install, pattern $seed: $(tail -3 "$W/inst.log")"
+  "$W/test-bad" read "$W/chip" "$W/one" "$W/boot.stream" "$W/bad6" || fail "pattern $seed: $(tr '\n' ' ' < "$W/bad6")"
+done
+echo "${INSTALLS:-25} whole installs with bad blocks read back"
+rm -f "$W/test-bad" "$W/bad5" "$W/bad6" "$W/inst.log"
 rm -f "$W/linux.ubi" "$W/boot0.raw" "$W/uboot.raw" "$W/one" "$W/chip"
 
 # an update: the new system beside the old, sharing what is unchanged; your files and accounts come across
