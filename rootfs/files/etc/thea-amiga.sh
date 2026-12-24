@@ -4,6 +4,8 @@
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 U=$(sed -n 's/^sudo:[^:]*:[^:]*:\([^,]*\).*/\1/p' /etc/group)
 H=/home/$U
+# the splash screen has the display until it ends, and clears the console as it goes
+n=0; while pgrep -f thea-splash-end >/dev/null && [ $n -lt 70 ]; do sleep 1; n=$((n+1)); done
 if [ -z "$U" ] || [ ! -d "$H" ]; then
   echo "There is no ordinary user on this system: this shell is root."
   export HOME=/root; exec /bin/bash -l
@@ -19,8 +21,6 @@ if ! as_user true; then
   echo "Could not switch to the user $U: this shell is root. Please report this."
   export HOME=/root; exec /bin/bash -l
 fi
-# the splash screen has the display until it ends
-n=0; while pgrep -f thea-splash-end >/dev/null && [ $n -lt 70 ]; do sleep 1; n=$((n+1)); done
 # from here the screen is the user's: only kernel errors are printed on it. dmesg still shows everything.
 echo 4 > /proc/sys/kernel/printk
 
@@ -54,12 +54,32 @@ while :; do
 done
 
 cd "$H" || exit 1
-if [ ! -e /run/thea-amiga-ran ] && [ ! -e /var/lib/thea/no-autostart ] && command -v amiberry >/dev/null; then
-  : > /run/thea-amiga-ran
-  # with a saved default.uae the Amiga starts straight away; without one, Amiberry's menu opens to set it up
-  if [ -f "$H/Amiberry/Configurations/default.uae" ]; then skip=-G; else skip=; fi
-  as_user /usr/local/bin/amiga $skip >/run/thea-amiga.log 2>&1
-  printf '\033[2J\033[H'
+# the console font now, before anything is drawn: changing it later would reshape what is on the screen
+/usr/local/bin/bigfont /usr/local/share/consolefonts/ter16x32.psf /dev/tty1 2>/dev/null
+
+# is there a newer release? One quick try if the network is up, else it keeps trying behind the screen
+if [ -n "$(ip -4 -o addr show eth0 2>/dev/null)" ]; then
+  as_user /usr/local/bin/thea-updatecheck --fetch once </dev/null >/dev/null 2>&1
+else
+  as_user /usr/local/bin/thea-updatecheck --fetch </dev/null >/dev/null 2>&1 &
 fi
-printf 'You are signed in as %s. Use sudo for administration.\n' "$U"
+
+choice=$(as_user cat "$H/.config/trapdoor/autostart" 2>/dev/null)
+if [ -n "$choice" ] && [ ! -e /run/thea-amiga-ran ] && command -v amiberry >/dev/null; then
+  : > /run/thea-amiga-ran
+  cfg=$H/Amiberry/Configurations/$choice.uae
+  # -G: straight into the Amiga. Without a saved default.uae, Amiberry's menu opens to set one up
+  if [ "$choice" = default ]; then
+    if [ -f "$cfg" ]; then set -- -G; else set --; fi
+  else
+    set -- -f "$cfg" -G
+  fi
+  if [ "$choice" = default ] || [ -f "$cfg" ]; then
+    as_user /usr/local/bin/amiga "$@" >/run/thea-amiga.log 2>&1
+    printf '\033[2J\033[H'
+  else
+    printf 'The configuration "%s" is not there, so the Amiga was not started. See: thea-autostart\n' "$choice"
+  fi
+fi
+as_user /usr/local/bin/thea-welcome
 as_user /bin/bash -l

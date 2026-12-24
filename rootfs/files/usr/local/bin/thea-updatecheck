@@ -1,0 +1,44 @@
+#!/bin/sh
+# Say when a newer Trapdoor Linux has been released. It only tells you: nothing is downloaded or installed.
+# The check asks GitHub for the latest release, so GitHub sees this machine's internet address.
+#   thea-updatecheck            show the setting and check now
+#   thea-updatecheck on | off   (on as shipped)
+# --fetch and --notice are what the startup and the welcome screen use.
+url=${THEA_RELEASES:-https://api.github.com/repos/TrapdoorWorks/trapdoor-linux/releases/latest}
+page=github.com/TrapdoorWorks/trapdoor-linux/releases
+off=$HOME/.config/trapdoor/no-updatecheck
+cache=$HOME/.cache/trapdoor/latest
+here() { sed -n 's/^trapdoor-linux //p' "${THEA_ROOT_FILE:-/etc/thea-root}" 2>/dev/null; }
+
+fetch() {   # ask once; keeps the answer only if it is a version number
+  v=$(curl -fsS --max-time "${1:-15}" "$url" 2>/dev/null | sed -n 's/.*"tag_name": *"v\{0,1\}\([0-9][0-9.]*\)".*/\1/p' | head -n 1)
+  [ -n "$v" ] && mkdir -p "${cache%/*}" && echo "$v" > "$cache"
+}
+
+notice() {   # one line, only when the release is newer than what runs here
+  [ ! -e "$off" ] || return 0
+  new=$(cat "$cache" 2>/dev/null); cur=$(here); base=${cur%%[+-]*}
+  [ -n "$new" ] && [ -n "$base" ] || return 0
+  if [ "$new" = "$base" ]; then
+    case "$cur" in *-*) ;; *) return 0 ;; esac          # a release candidate of it: the release is newer
+  else
+    [ "$(printf '%s\n%s\n' "$base" "$new" | sort -V | tail -n 1)" = "$new" ] || return 0
+  fi
+  echo "Version $new is available: $page"
+}
+
+case "$1" in
+  --notice) notice ;;
+  --fetch)   # [once]: one quick try; otherwise keep trying for two minutes, the network may be late
+    [ ! -e "$off" ] || exit 0
+    if [ "$2" = once ]; then fetch 3; exit; fi
+    n=0; while [ $n -lt 12 ]; do fetch && exit 0; n=$((n+1)); sleep 10; done; exit 1 ;;
+  on) rm -f "$off"; sync; echo "You will be told about new versions." ;;
+  off) mkdir -p "${off%/*}" && : > "$off" && rm -f "$cache" && sync; echo "No more checking for new versions." ;;
+  '')
+    if [ -e "$off" ]; then echo "Checking for new versions is off."
+    elif fetch; then msg=$(notice); echo "Checking for new versions is on."; echo "${msg:-This is the latest release ($(here)).}"
+    else echo "Checking for new versions is on, but GitHub did not answer."; fi
+    echo; echo "usage: thea-updatecheck on | off" ;;
+  *) echo "usage: thea-updatecheck on | off" >&2; exit 1 ;;
+esac

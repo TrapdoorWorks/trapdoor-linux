@@ -166,11 +166,10 @@ int main(int argc, char **argv)
     }
     flip(home_fb);
     ioctl(fd, DRM_IOCTL_DROP_MASTER, 0);
-    /* clear the first console, bring it forward, and have the shell draw its prompt again (Ctrl-L) */
+    /* clear the first console and bring it forward. Whatever runs there waits for us to end before it writes. */
     int tty1 = open("/dev/tty1", O_RDWR | O_NOCTTY), tty0 = open("/dev/tty0", O_RDWR | O_NOCTTY);
     static const char clear[] = "\033[H\033[2J\033[3J";
     if (tty1 < 0 || write(tty1, clear, sizeof clear - 1) < 0) perror("tty1");
     if (tty0 < 0 || ioctl(tty0, VT_ACTIVATE, 1)) perror("console");
-    if (tty1 >= 0) ioctl(tty1, TIOCSTI, "\f");
     return 0;
 }

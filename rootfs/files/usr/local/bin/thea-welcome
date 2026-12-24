@@ -1,0 +1,39 @@
+#!/bin/sh
+# The welcome screen shown before the command line. Plain ASCII: the blocks of the big letters are spaces in reverse
+# video, so they do not depend on the console font. Colours stay within the eight a 512-character font leaves.
+cols=$(stty size 2>/dev/null | awk '{ print $2 }'); cols=${COLUMNS:-${cols:-80}}
+ver=$(sed -n 's/^trapdoor-linux //p' "${THEA_ROOT_FILE:-/etc/thea-root}" 2>/dev/null)
+ip=$(ip -4 -o addr show eth0 2>/dev/null | awk '{ sub("/.*", "", $4); print $4; exit }')
+
+printf '\n'
+if [ "$cols" -ge 107 ]; then
+  #       T     R     A     P     D     O     O     R      five rows, one bit per column
+  awk 'BEGIN {
+    g["T"]="##### ..#.. ..#.. ..#.. ..#.."; g["R"]="####. #...# ####. #..#. #...#"; g["A"]=".###. #...# ##### #...# #...#"
+    g["P"]="####. #...# ####. #.... #...."; g["D"]="####. #...# #...# #...# ####."; g["O"]=".###. #...# #...# #...# .###."
+    split("31 33 32 36 34", colour, " "); word="TRAPDOOR"
+    for (r = 1; r <= 5; r++) {
+      line = " "
+      for (i = 1; i <= length(word); i++) {
+        split(g[substr(word, i, 1)], row, " ")
+        for (c = 1; c <= 5; c++) line = line (substr(row[r], c, 1) == "#" ? "\033[7m  \033[27m" : "  ")
+        line = line "   "
+      }
+      printf " \033[%sm%s\033[0m\n", colour[r], line
+    }
+  }'
+  printf '\n'
+fi
+printf '  Trapdoor Linux %s%s\n' "$ver" "${ip:+      Network: $ip}"
+new=$(thea-updatecheck --notice 2>/dev/null)
+[ -z "$new" ] || printf '  \033[33m%s\033[0m\n' "$new"
+printf '\n'
+printf '  \033[7mamiga\033[27m                           start the Amiga\n'
+printf '  thea-autostart on [name] | off  start it by itself, with a configuration\n'
+printf '  thea-updatecheck on | off       tell me about new versions\n'
+printf '  sudo ...                        administer this machine (your password)\n'
+printf '  sudo reboot                     restart\n'
+printf '  sudo poweroff                   shut down\n'
+printf '\n'
+printf '  Stop or Quit can freeze the screen after going online (an Amiberry bug).\n'
+printf '  To restart, hold the rear power button for 2 seconds.\n\n'

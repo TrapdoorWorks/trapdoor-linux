@@ -8,8 +8,9 @@ is run in a chroot on an ARM processor; the GitHub build does that, so the insta
 
 The screen and Amiberry run as the ordinary user (default `guru`); the first start asks for its password, which `sudo` needs. SSH takes keys only and refuses root. The installer adds `trapdoor/authorized_keys` from its stick when it installs or updates; on a running machine, `sudo thea-addkey` reads `authorized_keys` from a stick, shows it and asks. A stick alone never adds a key. The keys open `guru` only: `ssh guru@<address>`.
 
-The serial console (it needs the case open) is still a root shell without a password. Amiberry starts on the screen after each start (`touch /var/lib/thea/no-autostart` to stop that); the side button opens
-its menu. `trim.sh` takes out unused files at the end. From a shell, `amiga` starts it again. Put your Kickstart ROMs in `THEA1200/Kickstarts` on a USB stick.
+The serial console (it needs the case open) is still a root shell without a password. The screen starts at a welcome screen and a shell; Amiberry starts by itself only after `thea-autostart on [configuration]`
+(`off` as shipped). `thea-updatecheck` (on as shipped) says when GitHub has a newer release, and only says so. The side button
+opens Amiberry's menu. `trim.sh` takes out unused files at the end. From a shell, `amiga` starts it. Put your Kickstart ROMs in `THEA1200/Kickstarts` on a USB stick.
 
 `mesa.sh` rebuilds Debian's Mesa without LLVM, which the GPU does not need here; the build uses those packages and holds them, so
 `apt upgrade` leaves them alone.
