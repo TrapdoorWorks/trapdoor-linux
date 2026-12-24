@@ -8,6 +8,7 @@ tty1::respawn:/usr/bin/busybox sh /etc/thea-amiga.sh
 ::respawn:/usr/local/sbin/thea-button
 ::respawn:/usr/bin/busybox sh /etc/thea-cpu.sh
 ::once:/usr/bin/busybox sh /etc/thea-net.sh
+::respawn:/usr/bin/busybox sh /etc/thea-usb.sh
 ::respawn:/usr/bin/busybox sh /etc/thea-activity.sh
 ::ctrlaltdel:/bin/busybox reboot
 ::shutdown:/bin/busybox umount -a -r
