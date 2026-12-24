@@ -14,6 +14,7 @@ export SDL_AUDIODRIVER=${SDL_AUDIODRIVER:-alsa} SDL_AUDIO_DRIVER=${SDL_AUDIO_DRI
 log=$HOME/.cache/trapdoor/amiga.log
 case " $* " in *" -h "*|*" --help "*|*" -v "*|*" --version "*) log= ;; esac
 if [ -t 1 ] && [ -n "$log" ] && mkdir -p "${log%/*}" 2>/dev/null; then
+  echo "Starting Amiberry..."
   amiberry "$@" >"$log" 2>&1
   status=$?
   [ $status = 0 ] || echo "Amiberry ended with an error. Its messages: $log"

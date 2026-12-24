@@ -94,6 +94,7 @@ if [ -n "$choice" ] && command -v amiberry >/dev/null; then
     printf 'The configuration "%s" needs the USB stick, which is not there, so Amiberry was not started.\n' "$choice"
   elif [ "$choice" = default ] || [ -f "$cfg" ]; then
     rm -f /run/thea-amiga-hung
+    printf '\033[2J\033[HStarting Amiberry...\n'
     as_user /usr/local/bin/amiga "$@" >/run/thea-amiga.log 2>&1
     printf '\033[2J\033[H'
     [ ! -f /run/thea-amiga-hung ] || printf 'Amiberry hung and was stopped (a known bug after going online).\n'
