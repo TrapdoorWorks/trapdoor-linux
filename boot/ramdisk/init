@@ -69,8 +69,8 @@ upper_nand() {
   mount -t ubifs -o noatime,bulk_read ubi0:data /rw                 # bulk_read: UBIFS reads nothing ahead otherwise
 }
 found=
-# NAND at 37.5 MHz: at 75 MHz reads fail when the board is hot.
-if modprobe thea_nand_blk $nandopt dma=1 clk_hz=37500000 layout=none && upper_nand; then
+# NAND at 60 MHz, what the stock driver uses for this chip: at 75 MHz reads fail when the board is hot.
+if modprobe thea_nand_blk $nandopt dma=1 clk_hz=60000000 layout=none && upper_nand; then
   show_splash /rw/splash/still.raw
   newfiles=$(pick_root /rw)
   if [ -n "$newfiles" ] && mount --bind "$newfiles" /newroot; then
