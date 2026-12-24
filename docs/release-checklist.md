@@ -17,7 +17,7 @@ First audience: people comfortable opening the case.
 - [ ] root SSH off (it takes keys only, and only those the owner supplies)
 - [ ] install guide with photos of how to reach USB boot mode
 - [ ] tried by someone other than us
-- [ ] random numbers come from the hardware on every machine (no fixed seed in the build; still to be checked from a NAND boot)
+- [x] random numbers come from the hardware on every machine: no fixed seed in the build, and the SoC's generator is in use on a system started from the NAND
 - [x] SSH host keys are made on each machine, never built into the image
 - [ ] licence notes for everything the install and update downloads carry (`THIRD-PARTY.txt` covers the PC programs only)
 - [x] update tried on a real machine
