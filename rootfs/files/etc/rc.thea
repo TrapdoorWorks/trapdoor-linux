@@ -11,4 +11,13 @@ for m in display_connector sun8i_tcon_top sun8i_mixer sun4i_tcon sun8i_drm_hdmi 
 done
 # sound over HDMI (needs the kernel and device tree with sound; does nothing otherwise)
 for m in sun6i-dma sun4i-i2s snd-soc-hdmi-codec dw-hdmi-i2s-audio snd-soc-simple-card snd-seq; do modprobe $m 2>/dev/null; done
+# programs that run as the ordinary user keep shared memory here
+mkdir -p /dev/shm && mount -t tmpfs tmpfs /dev/shm
+# the stick was mounted for root alone: mount it again so that the ordinary user can read and save on it
+u=$(sed -n 's/^sudo:[^:]*:[^:]*:\([^,]*\).*/\1/p' /etc/group)
+set -- $(awk '$2 == "/mnt/usb" { print $1, $3; exit }' /proc/mounts)
+if [ -n "$u" ] && [ -n "$1" ] && i=$(id -u "$u") && umount /mnt/usb; then
+  o=rw,uid=$i,gid=$i; [ "$2" != vfat ] || o=$o,iocharset=ascii
+  mount -t "$2" -o "$o" "$1" /mnt/usb || mount -t "$2" "$1" /mnt/usb
+fi
 echo "thea1200: rc.thea done" > /dev/kmsg

@@ -3,6 +3,7 @@
 ttyS0::respawn:-/bin/bash
 tty1::respawn:/usr/bin/busybox sh /etc/thea-amiga.sh
 ::once:/bin/sh /etc/thea-keep.sh
+::respawn:/usr/bin/busybox sh /etc/thea-devperms.sh
 ::once:/usr/bin/busybox sh /etc/thea-font.sh
 ::respawn:/usr/local/sbin/thea-button
 ::respawn:/usr/bin/busybox sh /etc/thea-cpu.sh

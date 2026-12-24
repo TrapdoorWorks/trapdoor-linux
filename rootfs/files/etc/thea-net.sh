@@ -1,12 +1,12 @@
 #!/bin/sh
-# Wired network, then SSH (keys only). Who may log in is never taken from a USB stick here: the installer adds keys, and
+# Wired network, then SSH (keys only, and never as root). Who may log in is never taken from a USB stick here: the installer adds keys, and
 # so does "sudo thea-addkey" typed on the machine.
 log() { echo "thea-net: $*"; echo "thea-net: $*" > /dev/kmsg 2>/dev/null; }
 start_ssh() {
   [ -x /usr/sbin/dropbear ] || return
   pgrep dropbear >/dev/null 2>&1 && { keep_root; return; }
   mkdir -p /etc/dropbear
-  /usr/sbin/dropbear -R -s -p 22 && log "ssh server started (key login only)" && keep_root
+  /usr/sbin/dropbear -R -s -w -p 22 && log "ssh server started (keys only, not root)" && keep_root
 }
 # a plain-file root on trial has now shown it works
 keep_root() {

@@ -199,12 +199,12 @@ detach_data() {
   umount /rw || { fail "unmount"; return 1; }
   rmmod ubifs; rmmod ubi
 }
-add_keys() {   # <root>: the stick's authorized_keys, for root and for guru
+add_keys() {   # <root>: the stick's authorized_keys, for guru (nobody logs in as root over the network)
   [ -f $S/authorized_keys ] || return 0
-  mkdir -p $1/root/.ssh && cp $S/authorized_keys $1/root/.ssh/ && chmod 700 $1/root/.ssh && chmod 600 $1/root/.ssh/authorized_keys
-  line=$(grep '^guru:' $1/etc/passwd) && {
-    h=$1/home/guru/.ssh; mkdir -p $h && cp $S/authorized_keys $h/ && chmod 700 $h && chmod 600 $h/authorized_keys
-    chown -R $(echo "$line" | cut -d: -f3):$(echo "$line" | cut -d: -f4) $h; }
+  line=$(grep '^guru:' $1/etc/passwd) || { echo "note: there is no user guru, so the SSH key was not added"; return 0; }
+  h=$1/home/guru/.ssh
+  mkdir -p $h && cp $S/authorized_keys $h/ && chmod 700 $h && chmod 600 $h/authorized_keys &&
+    chown -R $(echo "$line" | cut -d: -f3):$(echo "$line" | cut -d: -f4) $h
 }
 
 # Updating: the new system goes beside the one that is there, sharing what has not changed, and the old one stays as the

@@ -6,10 +6,9 @@ Makes a Debian 13 tree: the packages in `packages.txt`, the services in `files/`
 modules. The startup ramdisk (`boot/ramdisk`) mounts it and changes nothing in it. Debian's second stage (`/finish.sh`)
 is run in a chroot on an ARM processor; the GitHub build does that, so the installed system is complete.
 
-SSH takes keys only. The installer adds `trapdoor/authorized_keys` from its stick when it installs or updates; on a running machine, `sudo thea-addkey` reads `authorized_keys` from a stick, shows it and asks. A stick alone never adds a key. The keys open root and the ordinary user (default `guru`),
-which has sudo and no password until you set one.
+The screen and Amiberry run as the ordinary user (default `guru`); the first start asks for its password, which `sudo` needs. SSH takes keys only and refuses root. The installer adds `trapdoor/authorized_keys` from its stick when it installs or updates; on a running machine, `sudo thea-addkey` reads `authorized_keys` from a stick, shows it and asks. A stick alone never adds a key. The keys open `guru` only: `ssh guru@<address>`.
 
-Open: the screen and serial shells are root without a password. Amiberry starts on the screen after each start (`touch /var/lib/thea/no-autostart` to stop that); the side button opens
+The serial console (it needs the case open) is still a root shell without a password. Amiberry starts on the screen after each start (`touch /var/lib/thea/no-autostart` to stop that); the side button opens
 its menu. `trim.sh` takes out unused files at the end. From a shell, `amiga` starts it again. Put your Kickstart ROMs in `THEA1200/Kickstarts` on a USB stick.
 
 `mesa.sh` rebuilds Debian's Mesa without LLVM, which the GPU does not need here; the build uses those packages and holds them, so

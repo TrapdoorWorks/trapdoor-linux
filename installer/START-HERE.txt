@@ -45,6 +45,8 @@ IF YOU PLAN ON INSTALLING LINUX
   On the stick: the install download unzipped (trapdoor\ with trapdoor-<version>.raw), and another 600 MB free for the
   backup.
   1. For login over the network, put your SSH public key in trapdoor\ as authorized_keys.
+     Your account is called guru: the first start asks you to choose its password,
+     and over the network you log in as  ssh guru@<the machine's address>.
   2. Start the installer and choose "Install Linux". It backs the machine up first if the stick has no backup of it,
      and checks that backup.
   3. To erase, hold the button on "Yes" for three seconds. Do not unplug until it says DONE.

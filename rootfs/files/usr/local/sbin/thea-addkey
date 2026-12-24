@@ -1,8 +1,8 @@
 #!/bin/sh
 # thea-addkey: let an SSH key log in to this machine. Nothing adds keys by itself: you run this, see whose key it is, and
 # say yes.   usage: sudo thea-addkey [file]
-# Without a file it takes authorized_keys from the USB stick (in boot/ or trapdoor/). The keys open root and the ordinary
-# user (the first member of the sudo group). Keys already there are kept.
+# Without a file it takes authorized_keys from the USB stick (in boot/ or trapdoor/). The keys open the ordinary user (the
+# first member of the sudo group); nobody logs in as root over the network. Keys already there are kept.
 R=${THEA_ROOT:-}                                   # for testing: work on another tree
 USB=$R/mnt/usb
 fail() { echo "thea-addkey: $*" >&2; exit 1; }
@@ -35,13 +35,13 @@ keys=$(tr -d '\r' < "$file" | grep -E '^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(25
 [ -n "$keys" ] || fail "there is no public key in $file"
 
 u=$(sed -n 's/^sudo:[^:]*:[^:]*:\([^,]*\).*/\1/p' "$R/etc/group")
-[ -n "$u" ] && [ -d "$R/home/$u" ] || u=
+[ -n "$u" ] && [ -d "$R/home/$u" ] || fail "there is no ordinary user to add them to"
 
 echo "Keys in $file:"
 echo "$keys" | while read -r type key name; do
   echo "  $type ...$(printf %s "$key" | tail -c 12)  ${name:-(no name)}"
 done
-echo "Whoever holds these keys will be able to log in over the network as root${u:+ and as $u}."
+echo "Whoever holds these keys will be able to log in over the network as $u."
 printf 'Add them? Type yes: '
 read -r answer
 [ "$answer" = yes ] || { echo "Nothing was changed."; exit 1; }
@@ -54,7 +54,6 @@ add() {   # <home directory> [owner]
   chmod 700 "$1/.ssh"
   [ -z "$2" ] || [ -n "$R" ] || chown -R "$2:" "$1/.ssh"
 }
-add "$R/root"
-[ -z "$u" ] || add "$R/home/$u" "$u"
+add "$R/home/$u" "$u"
 sync
 echo "Added."
