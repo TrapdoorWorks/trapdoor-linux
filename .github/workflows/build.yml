@@ -173,6 +173,9 @@ jobs:
           chroot "$T" dpkg-query -W amiberry sudo dropbear-bin mesa-libgallium
           # the screen and the Amiga run as guru, who must be able to use the tree and the settings
           chroot "$T" setpriv --reuid guru --regid guru --init-groups sh -c 'ls / >/dev/null && test -w /home/guru && test -w /home/guru/.config/amiberry/amiberry.conf'
+          # and the startup script's own way of doing it, under the shell it runs in
+          who=$(chroot "$T" /usr/bin/busybox sh -c 'U=guru H=/home/guru; eval "$(sed -n "/^as_user()/,/^}/p" /etc/thea-amiga.sh)"; as_user id -un')
+          [ "$who" = guru ] || { echo "thea-amiga.sh does not become guru"; exit 1; }
           if chroot "$T" dpkg-query -W 'libllvm*' 2>/dev/null; then echo "LLVM is still there"; exit 1; fi
           if chroot "$T" sh -c 'cd /usr/lib/aarch64-linux-gnu && ldd ./libgallium-*.so ./libEGL_mesa.so.0 ./libGLX_mesa.so.0 ./gbm/dri_gbm.so ./dri/libdril_dri.so' | grep 'not found'; then exit 1; fi
           umount -R -l "$T/dev"

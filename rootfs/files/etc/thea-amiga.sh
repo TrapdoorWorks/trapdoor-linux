@@ -8,10 +8,17 @@ if [ -z "$U" ] || [ ! -d "$H" ]; then
   echo "There is no ordinary user on this system: this shell is root."
   export HOME=/root; exec /bin/bash -l
 fi
+# full paths for setpriv and passwd: this runs in BusyBox's shell, which would use its own programs of those names, and
+# its setpriv cannot change the user
 as_user() {
-  setpriv --reuid "$U" --regid "$U" --init-groups env -i HOME="$H" USER="$U" LOGNAME="$U" SHELL=/bin/bash TERM="${TERM:-linux}" \
+  /usr/bin/setpriv --reuid "$U" --regid "$U" --init-groups env -i HOME="$H" USER="$U" LOGNAME="$U" SHELL=/bin/bash TERM="${TERM:-linux}" \
     PATH=/usr/local/bin:/usr/local/sbin:/usr/bin:/usr/sbin:/bin:/sbin "$@"
 }
+# if that cannot be done, say so and leave a shell: init would otherwise start this again and again
+if ! as_user true; then
+  echo "Could not switch to the user $U: this shell is root. Please report this."
+  export HOME=/root; exec /bin/bash -l
+fi
 # the splash screen has the display until it ends
 n=0; while pgrep -f thea-splash-end >/dev/null && [ $n -lt 70 ]; do sleep 1; n=$((n+1)); done
 
@@ -40,7 +47,7 @@ while :; do
   a=$(ip -4 -o addr show eth0 2>/dev/null | awk '{ sub("/.*", "", $4); print $4 }')
   [ -z "$a" ] || printf 'Over the network (with an SSH key):  ssh %s@%s\n' "$U" "$a"
   printf '\n'
-  passwd "$U" && sync && break
+  /usr/bin/passwd "$U" && sync && break
   sleep 3
 done
 
