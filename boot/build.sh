@@ -62,5 +62,13 @@ tools/sunxi-spl-image-builder -p 2048 -o 128 -e 0x20000 -s -t h6 -u 2048 -c 32/1
 cp spl/sunxi-spl.bin "$O/sunxi-spl.bin"
 # for starting a machine over FEL: the same first stage with U-Boot behind it, 32 KB in
 [ $(stat -c %s spl/sunxi-spl.bin) -le 32768 ] || { echo "the first stage is larger than 32 KB"; exit 1; }
-cp spl/sunxi-spl.bin "$O/u-boot-fel.bin"; truncate -s 32768 "$O/u-boot-fel.bin"; cat "$O/u-boot.itb" >> "$O/u-boot-fel.bin"
+cp spl/sunxi-spl.bin "$O/u-boot-fel.bin"; truncate -s 32768 "$O/u-boot-fel.bin"
+# Third pass, U-Boot for FEL only: with HDMI, so that a machine started from a PC shows its boot loader on the screen.
+# The U-Boot for the NAND, above, is built without it.
+cp "$O/u-boot.config" .config
+$C --enable VIDEO_THEA_H6
+make olddefconfig >/dev/null
+grep -q '^CONFIG_VIDEO_THEA_H6=y' .config || { echo "the HDMI driver is not in this build"; exit 1; }
+make $J
+dd if=u-boot-sunxi-with-spl.bin bs=32768 skip=1 status=none >> "$O/u-boot-fel.bin"
 ls -l "$O"
