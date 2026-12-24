@@ -10,7 +10,8 @@ The screen and Amiberry run as the ordinary user (default `guru`); the first sta
 
 The serial console (it needs the case open) is still a root shell without a password. The screen starts at a welcome screen and a shell; Amiberry starts by itself only after `thea-autostart on [configuration]`
 (`off` as shipped). `thea-updatecheck` (on as shipped) says when GitHub has a newer release, and only says so. The side button
-opens Amiberry's menu. `trim.sh` takes out unused files at the end. From a shell, `amiga` starts it. Put your Kickstart ROMs in `THEA1200/Kickstarts` on a USB stick.
+opens Amiberry's menu. `sudo thea-backup`, `thea-restore` and `thea-update` close Linux and `kexec` into the installer that comes
+with the system, so none of them needs a PC. `trim.sh` takes out unused files at the end. From a shell, `amiga` starts it. Put your Kickstart ROMs in `THEA1200/Kickstarts` on a USB stick.
 
 `mesa.sh` rebuilds Debian's Mesa without LLVM, which the GPU does not need here; the build uses those packages and holds them, so
 `apt upgrade` leaves them alone.

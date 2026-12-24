@@ -25,6 +25,11 @@ shells() {
   while :; do setsid sh -c 'exec </dev/tty1 >/dev/tty1 2>&1; exec sh'; sleep 1; done
 }
 
+# Started from a running system (thea-backup, thea-restore, thea-update), /thea.do says what for: that job is done and
+# nothing else is offered. From a PC there is no such file, and the menu is shown.
+asked() { sed -n "s/^$1=//p" /thea.do 2>/dev/null; }
+DO=$(asked action); DATE=$(asked date); WAS=$(asked version)
+
 mkdir -p /stick /rw
 V=$(cat /version 2>/dev/null || echo preview)
 S=; n=0
@@ -44,7 +49,7 @@ nand() { modprobe thea_nand_blk layout=none dma=1 clk_hz=37500000 "$@"; }
 T=
 took() { [ -z "$T" ] || echo "(that took $(($(cut -d. -f1 /proc/uptime) - T)) s)"; T=; }
 step() { took; T=$(cut -d. -f1 /proc/uptime); echo; echo "== $*"; }
-fail() { echo; echo "FAILED: $*"; echo "nothing more will be written. Run the installer again from the PC."; return 1; }
+fail() { echo; echo "FAILED: $*"; echo "nothing more will be written."; return 1; }
 
 find_bad() {
   B=/tmp/bad
@@ -80,11 +85,20 @@ backups() {   # newest first
   b=$(backup_base)
   (cd $S && ls "$b.raw" "$b"-*.raw 2>/dev/null) | while read -r f; do
     s=$(tail_of "$f")
-    case $s in "") echo "1 $f" ;; *[!0-9]*) echo "0 $f" ;; *) echo "$s $f" ;; esac
+    case $s in
+      "") echo "1 $f" ;;
+      [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]-*) echo "$(echo "$s" | cut -c1-15 | tr -d -) $f" ;;
+      *[!0-9]*) echo "0 $f" ;;
+      *) echo "$s $f" ;;
+    esac
   done | sort -rn | cut -d' ' -f2-
 }
 next_backup() {
   b=$(backup_base); h=0
+  if [ -n "$DATE" ]; then
+    k=$(echo "${LABEL:-unknown}" | tr ' ' '-' | tr -cd 'A-Za-z0-9.+-')
+    echo "$b-$DATE-$k.raw"; return
+  fi
   for f in $(backups); do
     s=$(tail_of "$f")
     case $s in "") s=1 ;; *[!0-9]*) s=0 ;; esac
@@ -94,7 +108,13 @@ next_backup() {
 }
 name_of() {   # what the menu calls a backup: "Backup 2, stock 1.0.0"
   s=$(tail_of "$1")
-  case $s in "") t="Backup 1" ;; *[!0-9]*) t=$(echo "$s" | cut -c1-16) ;; *) t="Backup $s" ;; esac
+  case $s in
+    "") t="Backup 1" ;;
+    [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]-*)
+      t=$(echo "$s" | sed 's/^\(....\)\(..\)\(..\)-\(..\)\(..\).*/\1-\2-\3 \4:\5/') ;;
+    *[!0-9]*) t=$(echo "$s" | cut -c1-16) ;;
+    *) t="Backup $s" ;;
+  esac
   l=$(cat "$S/$1.label" 2>/dev/null)
   echo "$t${l:+, $l}"
 }
@@ -137,6 +157,7 @@ take_backup() {
 
 backup_only() {
   LABEL=$(stock_label)
+  [ -n "$LABEL" ] || [ -z "$WAS" ] || LABEL="trapdoor $WAS"
   nand install=1 || { fail "the NAND driver did not start"; return; }
   find_bad || return
   take_backup new || return
@@ -283,7 +304,9 @@ update() {
     echo $new > /rw/roots/selected || { fail "switching"; return; }
   detach_data || return
   took
-  echo; echo "DONE. Remove the stick, unplug the power, plug it in again, wait for the floppy light to stay on, then press the power button."
+  echo
+  if [ -n "$DO" ]; then echo "DONE. The new system starts when this one restarts."
+  else echo "DONE. Remove the stick, unplug the power, plug it in again, wait for the floppy light to stay on, then press the power button."; fi
   echo 1 > /sys/class/leds/thea1200:green:hdd/brightness 2>/dev/null
 }
 
@@ -385,7 +408,26 @@ run() {
 backing="Backing up your machine"; unchanged="Your machine is not changed. Do not unplug."
 restoring="Restoring your machine"; copying="Copying your files"; installing="Installing Linux"; keep="Do not unplug."
 
-if [ -f $S/BACKUP ]; then
+# The one job asked for from the running system, then back to it
+asked_for() {
+  case $DO in
+    backup) run backup_only "$backing" "$unchanged" ;;
+    restore) if choose_backup; then run restore "$restoring" "$keep"; fi ;;
+    update)
+      f=$(cd $S && ls trapdoor-*.update 2>/dev/null | sort -V | tail -n 1)
+      LINUX=$f; run update_files "Updating Linux" "$keep" ;;
+  esac
+  echo; echo "press Enter or a button to restart"
+  thea-menu --out /dev/null "" "continue"
+  sync; umount /stick
+  # the note tells the boot loader not to wait for the power button; after a restore the machine may be stock again
+  [ "$DO" = restore ] || devmem 0x0700011C 32 0x54484541
+  reboot -f
+}
+
+if [ -n "$DO" ]; then
+  asked_for
+elif [ -f $S/BACKUP ]; then
   run backup_only "$backing" "$unchanged"
 elif [ -f $S/ERASE ]; then
   if [ -f $S/stock.raw ]; then run restore "$restoring" "$keep"; else run install "$installing" "$keep"; fi

@@ -360,6 +360,9 @@ jobs:
           tar -C work/finished --numeric-owner -xzf in/root-tree.tar.gz
           sh rootfs/add-modules.sh work/finished work/kernel
           echo "trapdoor-linux $VERSION" > work/finished/etc/thea-root
+          # the installer comes with the system, for thea-backup, thea-restore and thea-update
+          D=work/finished/usr/local/lib/trapdoor/installer
+          mkdir -p $D && cp work/kernel/Image in/installer.cpio.xz $D/
 
       - name: Pack the results
         run: |

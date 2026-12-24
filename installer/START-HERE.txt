@@ -53,6 +53,10 @@ IF YOU PLAN ON INSTALLING LINUX
   4. Remove the stick, unplug, plug in, wait for the floppy light to stay on, then press the power button. It goes to a welcome screen and a command line.
   5. Copy the backup files from the stick to the PC, as above. They are your way back.
   YOU NEED A KEYBOARD to use it: a mouse or gamepad cannot type at the command line.
+  From a running system, with the stick in, no PC is needed:
+     sudo thea-backup     back the machine up, as it is now
+     sudo thea-restore    put a backup back
+     sudo thea-update     install the update on the stick
   Type  amiga  to start the Amiga. To have it start by itself:  thea-autostart on   (or  on <configuration name>).
   It tells you when a newer version is out, by asking GitHub. To stop that:  thea-updatecheck off
   Put your own Kickstart ROMs on a stick in THEA1200\Kickstarts.

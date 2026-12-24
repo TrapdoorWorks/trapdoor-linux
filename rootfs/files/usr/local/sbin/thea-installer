@@ -1,0 +1,51 @@
+#!/bin/sh
+# Go from the running system straight into the installer, with no PC and no FEL button: for thea-backup, thea-restore
+# and thea-update. The system is shut down properly, then kexec starts the installer's kernel and ramdisk, which run
+# from memory, so they may read or write any part of the NAND. What to do travels in a file added to the ramdisk (the
+# kernel's command line is compiled in). The installer asks again on the screen before it erases or changes anything.
+#   usage: thea-installer backup | restore | update
+R=${THEA_ROOT:-}
+LIB=$R/usr/local/lib/trapdoor/installer
+USB=$R/mnt/usb
+fail() { echo "thea-$do: $*" >&2; exit 1; }
+
+do=$1
+case "$do" in
+  backup)  what="copies the whole machine, as it is now, to the USB stick. Nothing on the machine is changed." ;;
+  restore) what="puts a backup from the USB stick back. It ERASES the machine first, after asking again." ;;
+  update)  what="installs the update on the USB stick. Your files and passwords are kept. Programs added with apt are not." ;;
+  *) echo "usage: thea-installer backup | restore | update" >&2; exit 1 ;;
+esac
+[ -n "$R" ] || [ "$(id -u)" = 0 ] || fail "run it with sudo: sudo thea-$do"
+[ -f "$LIB/Image" ] && [ -f "$LIB/installer.cpio.xz" ] || fail "the installer is not on this system"
+command -v kexec >/dev/null || fail "kexec is not installed (apt install kexec-tools)"
+
+if [ -z "$R" ] && ! grep -q " $USB " /proc/mounts; then
+  for d in /dev/sd[a-z] /dev/sd[a-z][0-9]; do
+    [ -b "$d" ] || continue
+    mount -t vfat -o ro "$d" "$USB" 2>/dev/null || mount -t exfat -o ro "$d" "$USB" 2>/dev/null && break
+  done
+fi
+S=$USB/trapdoor
+[ -d "$S" ] || fail "put in a USB stick with a folder called trapdoor"
+found() { for f in "$@"; do [ -f "$f" ] && return 0; done; return 1; }
+case "$do" in
+  update)  found "$S"/trapdoor-*.update || fail "there is no trapdoor-<version>.update in the stick's trapdoor folder" ;;
+  restore) found "$S"/backup-*.raw "$S"/stock.raw || fail "there is no backup in the stick's trapdoor folder" ;;
+esac
+
+echo "This $what"
+echo "Linux closes, and the Amiga with it: save your work first. It takes place on the machine's screen."
+printf 'Go on? Type yes: '
+read -r answer
+[ "$answer" = yes ] || { echo "Nothing was done."; exit 1; }
+
+# the added file goes in a second small archive behind the installer's ramdisk, which the kernel unpacks in turn
+W=$R/run/thea-installer
+rm -rf "$W"; mkdir -p "$W/add" || fail "cannot make $W"
+ver=$(sed -n 's/^trapdoor-linux //p' "$R/etc/thea-root" 2>/dev/null)
+printf 'action=%s\ndate=%s\nversion=%s\n' "$do" "$(date -u +%Y%m%d-%H%M%S)" "$ver" > "$W/add/thea.do"
+(cd "$W/add" && echo thea.do | busybox cpio -o -H newc 2>/dev/null) > "$W/add.cpio" && [ -s "$W/add.cpio" ] || fail "cannot pack"
+cp "$LIB/installer.cpio.xz" "$W/initrd" && truncate -s %4 "$W/initrd" && cat "$W/add.cpio" >> "$W/initrd" || fail "cannot pack"
+kexec -c -l "$LIB/Image" --initrd="$W/initrd" --reuse-cmdline || fail "the kernel would not load the installer"
+[ -n "$R" ] || { sync; echo "Closing Linux..."; busybox reboot; }

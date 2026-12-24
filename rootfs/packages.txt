@@ -15,4 +15,5 @@ less                  # reading files
 alsa-utils            # sound: playing and testing
 htop                  # what is running
 procps                # ps, free, uptime
+kexec-tools           # thea-backup, thea-restore, thea-update: into the installer without a PC
 unzip                 # archives

@@ -13,4 +13,4 @@ tty1::respawn:/usr/bin/busybox sh /etc/thea-amiga.sh
 ::ctrlaltdel:/bin/busybox reboot
 ::shutdown:/bin/busybox umount -a -r
 ::shutdown:/usr/local/sbin/thea-shutdown-note
-::shutdown:/bin/busybox reboot -f
+::shutdown:/usr/bin/busybox sh /etc/thea-restart.sh
