@@ -57,7 +57,7 @@ IF YOU PLAN ON INSTALLING LINUX
      sudo thea-backup     back the machine up, as it is now
      sudo thea-restore    put a backup back
      sudo thea-update     install the update on the stick
-  Type  amiga  to start the Amiga. To have it start by itself:  thea-autostart on   (or  on <configuration name>).
+  Type  amiga  to start Amiberry. To have it start by itself:  thea-autostart on   (or  on <configuration name>).
   It tells you when a newer version is out, by asking GitHub. To stop that:  thea-updatecheck off
   Put your own Kickstart ROMs on a stick in THEA1200\Kickstarts.
   After the Amiga has been online, Stop, Quit and the side button hang Amiberry (its bug). It is stopped for you after

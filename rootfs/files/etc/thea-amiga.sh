@@ -45,7 +45,7 @@ chown "$U" /dev/tty1
 while :; do
   case "$(awk -F: -v u="$U" '$1 == u { print $2 }' /etc/shadow)" in ''|'!'*|'*'*) ;; *) break ;; esac
   printf '\033[2J\033[H\nWelcome to Trapdoor Linux.\n\nYour account is "%s". Choose a password for it now.\n' "$U"
-  printf 'You will need it for sudo, to administer the machine. The Amiga starts without it.\n'
+  printf 'You will need it for sudo, to administer the machine. Amiberry does not need it.\n'
   a=$(ip -4 -o addr show eth0 2>/dev/null | awk '{ sub("/.*", "", $4); print $4 }')
   [ -z "$a" ] || printf 'Over the network (with an SSH key):  ssh %s@%s\n' "$U" "$a"
   printf '\n'
@@ -71,7 +71,7 @@ if [ ! -e /run/thea-amiga-ran ]; then
   : > /run/thea-amiga-ran
   # a mark that a clean shutdown takes away: still there means the power was pulled, or the machine hung
   if [ -e /var/lib/thea/running ] && [ -n "$choice" ]; then
-    printf 'The machine was not shut down properly, so the Amiga was not started by itself this time. Type: amiga\n'
+    printf 'The machine was not shut down properly, so Amiberry was not started by itself this time.\n'
     choice=
   fi
   : > /var/lib/thea/running; sync
@@ -91,14 +91,14 @@ if [ -n "$choice" ] && command -v amiberry >/dev/null; then
     grep -q " /mnt/usb " /proc/mounts || missing=1
   fi
   if [ -n "$missing" ]; then
-    printf 'The configuration "%s" needs the USB stick, which is not there, so the Amiga was not started. Type: amiga\n' "$choice"
+    printf 'The configuration "%s" needs the USB stick, which is not there, so Amiberry was not started.\n' "$choice"
   elif [ "$choice" = default ] || [ -f "$cfg" ]; then
     rm -f /run/thea-amiga-hung
     as_user /usr/local/bin/amiga "$@" >/run/thea-amiga.log 2>&1
     printf '\033[2J\033[H'
     [ ! -f /run/thea-amiga-hung ] || printf 'Amiberry hung and was stopped (a known bug after going online).\n'
   else
-    printf 'The configuration "%s" is not there, so the Amiga was not started. See: thea-autostart\n' "$choice"
+    printf 'The configuration "%s" is not there, so Amiberry was not started. See: thea-autostart\n' "$choice"
   fi
 fi
 as_user /usr/local/bin/thea-welcome

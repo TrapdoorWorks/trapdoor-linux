@@ -28,7 +28,7 @@ printf '  Trapdoor Linux %s%s\n' "$ver" "${ip:+      Network: $ip}"
 new=$(thea-updatecheck --notice 2>/dev/null)
 [ -z "$new" ] || printf '  \033[33m%s\033[0m\n' "$new"
 printf '\n'
-printf '  \033[7mamiga\033[27m                           start the Amiga\n'
+printf '  \033[7mamiga\033[27m                           start Amiberry without a configuration\n'
 printf '  thea-autostart on [name] | off  start it by itself, with a configuration\n'
 printf '  thea-updatecheck on | off       tell me about new versions\n'
 printf '  sudo thea-backup                back the machine up to the USB stick\n'

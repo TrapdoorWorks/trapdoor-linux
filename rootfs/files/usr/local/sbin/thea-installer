@@ -35,7 +35,7 @@ case "$do" in
 esac
 
 echo "This $what"
-echo "Linux closes, and the Amiga with it: save your work first. It takes place on the machine's screen."
+echo "Linux closes, and Amiberry with it: save your work first. It takes place on the machine's screen."
 printf 'Go on? Type yes: '
 read -r answer
 [ "$answer" = yes ] || { echo "Nothing was done."; exit 1; }

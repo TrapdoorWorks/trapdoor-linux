@@ -16,7 +16,7 @@ case " $* " in *" -h "*|*" --help "*|*" -v "*|*" --version "*) log= ;; esac
 if [ -t 1 ] && [ -n "$log" ] && mkdir -p "${log%/*}" 2>/dev/null; then
   amiberry "$@" >"$log" 2>&1
   status=$?
-  [ $status = 0 ] || echo "The Amiga ended with an error. Its messages: $log"
+  [ $status = 0 ] || echo "Amiberry ended with an error. Its messages: $log"
 else
   amiberry "$@"
   status=$?

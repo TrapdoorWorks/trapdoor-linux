@@ -1,5 +1,5 @@
 #!/bin/sh
-# Choose whether the Amiga starts by itself after the machine starts, and with which configuration. Off as shipped.
+# Choose whether Amiberry starts by itself after the machine starts, and with which configuration. Off as shipped.
 #   thea-autostart              show the setting and the saved configurations
 #   thea-autostart on [name]    start it, with the default configuration or with the one called <name>
 #   thea-autostart off          go to the command line
@@ -15,7 +15,7 @@ show() {
     '') echo "Autostart is off." ;;
     default) echo "Autostart is on, with the default configuration." ;;
     *) echo "Autostart is on, with the configuration \"$choice\"."
-       [ -f "$configs/$choice.uae" ] || echo "That configuration is not there any more: the Amiga will not start." ;;
+       [ -f "$configs/$choice.uae" ] || echo "That configuration is not there any more: Amiberry will not start." ;;
   esac
   echo
   echo "Saved configurations:"
@@ -35,13 +35,13 @@ case "$1" in
     name=$*; name=${name%.uae}
     if [ -z "$name" ] || [ "$name" = default ]; then
       set_to default
-      echo "The Amiga will start by itself with the default configuration."
+      echo "Amiberry will start by itself with the default configuration."
       [ -f "$configs/default.uae" ] || echo "You have not saved one called default yet, so Amiberry's menu will open."
     else
       case "$name" in */*) fail "give the name of a saved configuration, not a path" ;; esac
       [ -f "$configs/$name.uae" ] || { show >&2; echo >&2; fail "there is no configuration called \"$name\""; }
       set_to "$name"
-      echo "The Amiga will start by itself with the configuration \"$name\"."
+      echo "Amiberry will start by itself with the configuration \"$name\"."
     fi ;;
   *) fail "usage: thea-autostart on [name] | off" ;;
 esac
