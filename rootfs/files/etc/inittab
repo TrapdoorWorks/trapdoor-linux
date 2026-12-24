@@ -6,11 +6,13 @@ tty1::respawn:/usr/bin/busybox sh /etc/thea-amiga.sh
 ::respawn:/usr/bin/busybox sh /etc/thea-devperms.sh
 ::once:/usr/bin/busybox sh /etc/thea-font.sh
 ::respawn:/usr/local/sbin/thea-button
+::respawn:/usr/bin/busybox sh /etc/thea-watch.sh
 ::respawn:/usr/bin/busybox sh /etc/thea-cpu.sh
 ::once:/usr/bin/busybox sh /etc/thea-net.sh
 ::respawn:/usr/bin/busybox sh /etc/thea-usb.sh
 ::respawn:/usr/bin/busybox sh /etc/thea-activity.sh
 ::ctrlaltdel:/bin/busybox reboot
+::shutdown:/bin/busybox rm -f /var/lib/thea/running
 ::shutdown:/bin/busybox umount -a -r
 ::shutdown:/usr/local/sbin/thea-shutdown-note
 ::shutdown:/usr/bin/busybox sh /etc/thea-restart.sh

@@ -408,14 +408,28 @@ run() {
 backing="Backing up your machine"; unchanged="Your machine is not changed. Do not unplug."
 restoring="Restoring your machine"; copying="Copying your files"; installing="Installing Linux"; keep="Do not unplug."
 
+# Which update: the only one on the stick, or the one picked from a list. Sets LINUX.
+choose_update() {
+  set --
+  for f in $S/trapdoor-*.update; do
+    [ -f "$f" ] && { f=${f##*/trapdoor-}; set -- "$@" "Update Linux ${f%.update}"; }
+  done
+  if [ $# -eq 1 ]; then LINUX=trapdoor-${1#Update Linux }.update; return 0; fi
+  [ $# -gt 1 ] || return 1
+  set -- "$@" "Go back"
+  thea-menu --out /dev/tty1 --scene /scene.raw "Which update?" "$@"
+  n=$?
+  [ $n -ge 1 ] && [ $n -lt $# ] || return 1
+  eval "chosen=\${$n}"
+  LINUX=trapdoor-${chosen#Update Linux }.update
+}
 # The one job asked for from the running system, then back to it
 asked_for() {
   case $DO in
     backup) run backup_only "$backing" "$unchanged" ;;
     restore) if choose_backup; then run restore "$restoring" "$keep"; fi ;;
     update)
-      f=$(cd $S && ls trapdoor-*.update 2>/dev/null | sort -V | tail -n 1)
-      LINUX=$f; run update_files "Updating Linux" "$keep" ;;
+      if choose_update; then run update_files "Updating Linux" "$keep"; fi ;;
   esac
   echo; echo "press Enter or a button to restart"
   thea-menu --out /dev/null "" "continue"

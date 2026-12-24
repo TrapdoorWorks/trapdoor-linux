@@ -14,4 +14,5 @@ status=$?
 # KDSKBMODE, Unicode, on the console in front (root), else on our own terminal
 perl -e 'open(T, "+<", "/dev/tty0") or open(T, "<&STDIN"); ioctl(T, 0x4B45, 3)' 2>/dev/null
 [ -t 0 ] && stty sane
+[ "$(cat /run/thea-amiga-hung 2>/dev/null)" != $$ ] || echo "Amiberry hung and was stopped (a known bug after going online)."
 exit $status

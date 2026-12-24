@@ -38,5 +38,5 @@ printf '  sudo ...                        administer this machine (your password
 printf '  sudo reboot                     restart\n'
 printf '  sudo poweroff                   shut down\n'
 printf '\n'
-printf '  Stop or Quit can freeze the screen after going online (an Amiberry bug).\n'
-printf '  To restart, hold the rear power button for 2 seconds.\n\n'
+printf '  After going online, Stop, Quit and the side button hang Amiberry (its bug).\n'
+printf '  It is then stopped for you in a few seconds.\n\n'

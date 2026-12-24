@@ -60,8 +60,9 @@ IF YOU PLAN ON INSTALLING LINUX
   Type  amiga  to start the Amiga. To have it start by itself:  thea-autostart on   (or  on <configuration name>).
   It tells you when a newer version is out, by asking GitHub. To stop that:  thea-updatecheck off
   Put your own Kickstart ROMs on a stick in THEA1200\Kickstarts.
-  If the screen freezes on Stop or Quit after the Amiga has been online (an Amiberry bug), hold the rear power
-  button for 2 seconds to restart.
+  After the Amiga has been online, Stop, Quit and the side button hang Amiberry (its bug). It is stopped for you after
+  a few seconds. Anything else frozen: hold the rear power button for 2 seconds to restart.
+  Autostart is skipped once if the machine was not shut down properly, or if the stick it needs is not there.
   To set a password for the everyday user: passwd guru
 
 IF YOU HAVE TRAPDOOR LINUX AND WANT A NEWER ONE

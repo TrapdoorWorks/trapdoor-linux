@@ -64,9 +64,19 @@ else
   as_user /usr/local/bin/thea-updatecheck --fetch </dev/null >/dev/null 2>&1 &
 fi
 
-choice=$(as_user cat "$H/.config/trapdoor/autostart" 2>/dev/null)
-if [ -n "$choice" ] && [ ! -e /run/thea-amiga-ran ] && command -v amiberry >/dev/null; then
+# only on the first pass after a start: leaving the shell brings this script round again, and must give a shell
+choice=
+if [ ! -e /run/thea-amiga-ran ]; then
+  choice=$(as_user cat "$H/.config/trapdoor/autostart" 2>/dev/null)
   : > /run/thea-amiga-ran
+  # a mark that a clean shutdown takes away: still there means the power was pulled, or the machine hung
+  if [ -e /var/lib/thea/running ] && [ -n "$choice" ]; then
+    printf 'The machine was not shut down properly, so the Amiga was not started by itself this time. Type: amiga\n'
+    choice=
+  fi
+  : > /var/lib/thea/running; sync
+fi
+if [ -n "$choice" ] && command -v amiberry >/dev/null; then
   cfg=$H/Amiberry/Configurations/$choice.uae
   # -G: straight into the Amiga. Without a saved default.uae, Amiberry's menu opens to set one up
   if [ "$choice" = default ]; then
@@ -74,9 +84,19 @@ if [ -n "$choice" ] && [ ! -e /run/thea-amiga-ran ] && command -v amiberry >/dev
   else
     set -- -f "$cfg" -G
   fi
-  if [ "$choice" = default ] || [ -f "$cfg" ]; then
+  # a setup whose disks or Kickstarts are on a stick shows only a black screen without it
+  missing=
+  if [ -f "$cfg" ] && { grep -q '=.*/mnt/usb/' "$cfg" || grep -q '^rom_path=/mnt/usb' "$H/.config/amiberry/amiberry.conf" 2>/dev/null; }; then
+    n=0; while ! grep -q " /mnt/usb " /proc/mounts && [ $n -lt 8 ]; do sleep 1; n=$((n+1)); done
+    grep -q " /mnt/usb " /proc/mounts || missing=1
+  fi
+  if [ -n "$missing" ]; then
+    printf 'The configuration "%s" needs the USB stick, which is not there, so the Amiga was not started. Type: amiga\n' "$choice"
+  elif [ "$choice" = default ] || [ -f "$cfg" ]; then
+    rm -f /run/thea-amiga-hung
     as_user /usr/local/bin/amiga "$@" >/run/thea-amiga.log 2>&1
     printf '\033[2J\033[H'
+    [ ! -f /run/thea-amiga-hung ] || printf 'Amiberry hung and was stopped (a known bug after going online).\n'
   else
     printf 'The configuration "%s" is not there, so the Amiga was not started. See: thea-autostart\n' "$choice"
   fi
