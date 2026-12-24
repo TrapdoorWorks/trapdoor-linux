@@ -1,6 +1,8 @@
 #!/bin/sh
 # Wired network, then SSH (keys only, and never as root). Who may log in is never taken from a USB stick here: the installer adds keys, and
 # so does "sudo thea-addkey" typed on the machine.
+# this runs behind the user's screen: what it and its programs print goes to a log, not the console
+exec >> /run/thea-net.log 2>&1
 log() { echo "thea-net: $*"; echo "thea-net: $*" > /dev/kmsg 2>/dev/null; }
 start_ssh() {
   [ -x /usr/sbin/dropbear ] || return

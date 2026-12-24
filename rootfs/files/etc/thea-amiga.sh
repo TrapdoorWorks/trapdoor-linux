@@ -21,6 +21,8 @@ if ! as_user true; then
 fi
 # the splash screen has the display until it ends
 n=0; while pgrep -f thea-splash-end >/dev/null && [ $n -lt 70 ]; do sleep 1; n=$((n+1)); done
+# from here the screen is the user's: only kernel errors are printed on it. dmesg still shows everything.
+echo 4 > /proc/sys/kernel/printk
 
 # BEGIN move_amiga: an update from a system where the Amiga ran as root: its files move to the user, once
 move_amiga() {   # <root's home> <user's home>
