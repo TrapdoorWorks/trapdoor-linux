@@ -9,7 +9,7 @@ sends) stay together on the PC. The second holds the `trapdoor` folder for an ex
 
 1. Windows, once per PC: with the machine in FEL mode, run `Drivers\zadig-2.9.exe` and install WinUSB for USB ID
    1F3A EFE8. Linux needs no driver; macOS needs the `sunxi-tools` package.
-2. For network login, add your SSH public key to the stick's `trapdoor` folder as `authorized_keys`.
+2. For network login, add your SSH public key to the stick's `trapdoor` folder as `authorized_keys`. Later, on the machine, `sudo thea-addkey` adds one.
 3. Put the stick in the machine and connect a screen. Run `windows\start.cmd` or `sh linux/start.sh`, with the machine in FEL mode.
 4. Choose from the menu on the screen with the mouse, the gamepad or a keyboard. Nothing is erased until a button has
    been held down on "Yes" for three seconds. Reports go to the screen and to `trapdoor/install.log` on the stick.

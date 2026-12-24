@@ -1,0 +1,60 @@
+#!/bin/sh
+# thea-addkey: let an SSH key log in to this machine. Nothing adds keys by itself: you run this, see whose key it is, and
+# say yes.   usage: sudo thea-addkey [file]
+# Without a file it takes authorized_keys from the USB stick (in boot/ or trapdoor/). The keys open root and the ordinary
+# user (the first member of the sudo group). Keys already there are kept.
+R=${THEA_ROOT:-}                                   # for testing: work on another tree
+USB=$R/mnt/usb
+fail() { echo "thea-addkey: $*" >&2; exit 1; }
+
+[ -n "$R" ] || [ "$(id -u)" = 0 ] || fail "run it with sudo"
+
+find_file() {
+  for f in "$USB/boot/authorized_keys" "$USB/trapdoor/authorized_keys"; do
+    [ -f "$f" ] && { echo "$f"; return 0; }
+  done
+  return 1
+}
+
+file=$1
+if [ -z "$file" ]; then
+  if ! file=$(find_file) && [ -z "$R" ] && ! grep -q " /mnt/usb " /proc/mounts; then
+    # the stick was plugged in after the start
+    for d in /dev/sd[a-z] /dev/sd[a-z][0-9]; do
+      [ -b "$d" ] || continue
+      mount -t vfat -o ro "$d" /mnt/usb 2>/dev/null || mount -t exfat -o ro "$d" /mnt/usb 2>/dev/null && break
+    done
+    file=$(find_file)
+  fi
+  [ -n "$file" ] || fail "no authorized_keys on a USB stick (looked in boot/ and trapdoor/)"
+fi
+[ -f "$file" ] || fail "no such file: $file"
+
+# public key lines only: a type, the key, and whatever name follows
+keys=$(tr -d '\r' < "$file" | grep -E '^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(256|384|521)) [A-Za-z0-9+/]+=*( .*)?$')
+[ -n "$keys" ] || fail "there is no public key in $file"
+
+u=$(sed -n 's/^sudo:[^:]*:[^:]*:\([^,]*\).*/\1/p' "$R/etc/group")
+[ -n "$u" ] && [ -d "$R/home/$u" ] || u=
+
+echo "Keys in $file:"
+echo "$keys" | while read -r type key name; do
+  echo "  $type ...$(printf %s "$key" | tail -c 12)  ${name:-(no name)}"
+done
+echo "Whoever holds these keys will be able to log in over the network as root${u:+ and as $u}."
+printf 'Add them? Type yes: '
+read -r answer
+[ "$answer" = yes ] || { echo "Nothing was changed."; exit 1; }
+
+add() {   # <home directory> [owner]
+  mkdir -p "$1/.ssh" || fail "cannot make $1/.ssh"
+  new=$1/.ssh/authorized_keys.new
+  { cat "$1/.ssh/authorized_keys" 2>/dev/null; echo "$keys"; } | tr -d '\r' | awk 'NF && !seen[$1 " " $2]++' > "$new" &&
+    chmod 600 "$new" && mv "$new" "$1/.ssh/authorized_keys" || fail "cannot write the keys in $1/.ssh"
+  chmod 700 "$1/.ssh"
+  [ -z "$2" ] || [ -n "$R" ] || chown -R "$2:" "$1/.ssh"
+}
+add "$R/root"
+[ -z "$u" ] || add "$R/home/$u" "$u"
+sync
+echo "Added."

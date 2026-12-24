@@ -1,16 +1,11 @@
 #!/bin/sh
-# Wired network, then SSH (keys only). A USB stick with boot/authorized_keys on it sets who may log in as root: see README.md.
-B=/mnt/usb/boot
+# Wired network, then SSH (keys only). Who may log in is never taken from a USB stick here: the installer adds keys, and
+# so does "sudo thea-addkey" typed on the machine.
 log() { echo "thea-net: $*"; echo "thea-net: $*" > /dev/kmsg 2>/dev/null; }
 start_ssh() {
   [ -x /usr/sbin/dropbear ] || return
   pgrep dropbear >/dev/null 2>&1 && { keep_root; return; }
-  mkdir -p /root/.ssh /etc/dropbear; chmod 700 /root/.ssh
-  [ -f $B/authorized_keys ] && cp $B/authorized_keys /root/.ssh/authorized_keys && chmod 600 /root/.ssh/authorized_keys
-  # the same keys let the ordinary user (the first member of the sudo group) in
-  u=$(sed -n 's/^sudo:[^:]*:[^:]*:\([^,]*\).*/\1/p' /etc/group)
-  [ -f $B/authorized_keys ] && [ -n "$u" ] && [ -d /home/$u ] &&
-    mkdir -p /home/$u/.ssh && cp $B/authorized_keys /home/$u/.ssh/authorized_keys && chown -R $u:$u /home/$u/.ssh && chmod 700 /home/$u/.ssh
+  mkdir -p /etc/dropbear
   /usr/sbin/dropbear -R -s -p 22 && log "ssh server started (key login only)" && keep_root
 }
 # a plain-file root on trial has now shown it works
