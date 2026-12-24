@@ -14,6 +14,7 @@ case "$T" in ''|*[!0-9]*) T=1800;; esac
 [ -x $G ] || { log "$G missing, the clock stays at the boot value"; idle; }
 $B modprobe nvmem_sunxi_sid 2>/dev/null
 $B modprobe sun8i_thermal 2>/dev/null
-$G gov $T
+# the governor reports each change: to a log (and the kernel's, see dmesg), not onto the user's screen
+$G gov $T >> /run/thea-cpu.log 2>&1
 # only reached if the governor refused its target or was stopped: wait before init respawns it
 $B sleep 30
