@@ -9,8 +9,18 @@ if [ -z "$XDG_RUNTIME_DIR" ]; then
 fi
 # nor a sound server: go straight to ALSA, or the PipeWire library looks for one first and says it has no pw.conf
 export SDL_AUDIODRIVER=${SDL_AUDIODRIVER:-alsa} SDL_AUDIO_DRIVER=${SDL_AUDIO_DRIVER:-alsa}
-amiberry "$@"
-status=$?
+# Amiberry's messages go to a log rather than over the screen, unless the output is already going somewhere (autostart
+# has its own log) or they are what was asked for
+log=$HOME/.cache/trapdoor/amiga.log
+case " $* " in *" -h "*|*" --help "*|*" -v "*|*" --version "*) log= ;; esac
+if [ -t 1 ] && [ -n "$log" ] && mkdir -p "${log%/*}" 2>/dev/null; then
+  amiberry "$@" >"$log" 2>&1
+  status=$?
+  [ $status = 0 ] || echo "The Amiga ended with an error. Its messages: $log"
+else
+  amiberry "$@"
+  status=$?
+fi
 # KDSKBMODE, Unicode, on the console in front (root), else on our own terminal
 perl -e 'open(T, "+<", "/dev/tty0") or open(T, "<&STDIN"); ioctl(T, 0x4B45, 3)' 2>/dev/null
 [ -t 0 ] && stty sane
