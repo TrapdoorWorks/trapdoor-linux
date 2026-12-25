@@ -166,6 +166,8 @@ L[i:i] = '''\t\tnand-controller@4011000 {
 '''.split('\n')
 
 # 8. sound over HDMI (the board has no audio jacks): I2S1 feeds the HDMI block, tied together by a simple-audio-card
+#    The slots are 32 bits wide whatever the samples are: the HDMI block expects 64 bit clocks a sample pair, and with
+#    16-bit slots 16-bit sound (Amiberry's) is silent.
 ph = max(int(x, 16) for x in re.findall(r'phandle = <0x([0-9a-f]+)>', '\n'.join(L)))
 def give_phandle(node_pat, extra_lines=()):
     global ph
@@ -192,6 +194,8 @@ L[last:last] = ('''
 
 \t\tsimple-audio-card,cpu {
 \t\t\tsound-dai = <%#x>;
+\t\t\tdai-tdm-slot-num = <0x02>;
+\t\t\tdai-tdm-slot-width = <0x20>;
 \t\t};
 
 \t\tsimple-audio-card,codec {
