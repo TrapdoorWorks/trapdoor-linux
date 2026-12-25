@@ -1,6 +1,27 @@
 #!/bin/sh
 # Run Amiberry, then give the screen console its keyboard back. Amiberry switches it off while it has the screen,
-# and a killed or crashed Amiberry leaves it off.   usage: amiga [Amiberry options]
+# and a killed or crashed Amiberry leaves it off.
+#   amiga                       Amiberry's menu
+#   amiga --list (or list)      the saved configurations
+#   amiga <name>                start the Amiga with that configuration
+#   amiga [Amiberry options]    anything else goes to Amiberry as it is
+configs=$HOME/Amiberry/Configurations
+list() {
+  echo "Saved configurations:"
+  n=0; for f in "$configs"/*.uae; do [ -f "$f" ] || continue; f=${f##*/}; echo "  ${f%.uae}"; n=1; done
+  [ $n = 1 ] || echo "  (none yet: save one in Amiberry's Configurations panel)"
+}
+# a first word that is neither an option nor a file is the name of a configuration (spaces and all)
+case "$1" in
+  --list|list) list; exit 0 ;;
+  ''|-*) ;;
+  *) if [ ! -e "$1" ]; then
+       name=$*; name=${name%.uae}
+       case "$name" in */*) name= ;; esac
+       [ -n "$name" ] && [ -f "$configs/$name.uae" ] || { echo "amiga: there is no configuration called \"$*\"" >&2; list >&2; exit 1; }
+       set -- -f "$configs/$name.uae" -G
+     fi ;;
+esac
 trap : INT TERM      # outlive Ctrl+C, so the lines after Amiberry still run
 # there is no desktop session to make this folder, and the graphics libraries complain without it
 if [ -z "$XDG_RUNTIME_DIR" ]; then
