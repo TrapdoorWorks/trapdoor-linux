@@ -102,6 +102,10 @@ MODULE_PARM_DESC(bad, "more bad blocks: never erased or written");
 static uint retest;
 module_param(retest, uint, 0600);
 MODULE_PARM_DESC(retest, "one of the known bad blocks that may be erased and programmed while a person tests it (0: none)");
+
+static bool allow_unknown_nand;
+module_param(allow_unknown_nand, bool, 0444);
+MODULE_PARM_DESC(allow_unknown_nand, "continue even if the NAND ID is not the known 98 dc 91 15 76 (for machines built with a different flash chip); the ID is always logged and recorded");
 #endif
 
 /* The controller's own DMA (H6/H616 "MDMA", register names as in mainline sunxi_nand.c). One descriptor per transfer. */
@@ -125,6 +129,15 @@ static const struct { u32 flags; unsigned chunk; } dma_modes[] = {
 	{ 0, THEA_RAW176 }, { 0, 1024 }, { CMD_DATA_SWAP, THEA_RAW176 }, { CMD_DATA_SWAP, 1024 },
 };
 
+/* Page and block geometry. onfi says it came from the chip's ONFI parameter page; otherwise it is the built-in one. */
+struct thea_geom {
+	u32 page_bytes;          /* data bytes per page */
+	u32 spare_bytes;         /* spare (OOB) bytes per page */
+	u32 pages_per_block;
+	u32 blocks;
+	bool onfi;
+};
+
 struct thea_nfc {
 	struct device *dev;
 	void __iomem *base;
@@ -133,6 +146,8 @@ struct thea_nfc {
 	struct clk *ahb, *mod, *mbus;
 	struct reset_control *rst;
 	struct dentry *dbg;
+	u8 id[8];                        /* the chip's READ ID answer, kept for debugfs "id" and the backup's .details */
+	struct thea_geom geom;           /* page/block geometry: the built-in one, or what ONFI reported */
 	u32 dbg_page;
 	int dma_mode;                    /* index into dma_modes, or -1: programmed I/O */
 	struct mdma_desc *desc;
@@ -190,6 +205,37 @@ static int nfc_read_id(struct thea_nfc *n, u8 id[8])
 	if (ret) return ret;
 	nfc_copy_out(n, id, 8);
 	return 0;
+}
+
+/* READ PARAMETER PAGE (0xEC): the chip's ONFI geometry. Best-effort — any trouble, or a chip that does not answer
+ * ONFI, leaves g untouched and returns false, so the driver falls back to the built-in geometry and is never blocked.
+ * Offsets are the ONFI standard: 80 data bytes/page (u32), 84 spare/page (u16), 92 pages/block (u32), 96 blocks/LUN
+ * (u32), 100 LUN count (u8). The controller streams raw bytes; the signature "ONFI" at 0..3 guards against a bad read. */
+static bool nfc_read_onfi(struct thea_nfc *n, struct thea_geom *g)
+{
+	u8 *p = kmalloc(256, GFP_KERNEL);
+	bool ok = false;
+
+	if (!p) return false;
+	if (nfc_send(n, CMD_SEND_CMD1 | 0xEC)) goto out;                 /* READ PARAMETER PAGE */
+	nw(n, NFC_ADDR_LO, 0);
+	if (nfc_send(n, CMD_SEND_ADR | CMD_ADR_NUM(1) | CMD_WAIT_FLAG)) goto out;   /* one address cycle, wait for ready */
+	nw(n, NFC_CNT, 256);
+	if (nfc_send(n, CMD_DATA_TRANS)) goto out;
+	nfc_copy_out(n, p, 256);
+	if (p[0] == 'O' && p[1] == 'N' && p[2] == 'F' && p[3] == 'I') {
+		u32 luns = p[100] ? p[100] : 1;
+		g->page_bytes = get_unaligned_le32(p + 80);
+		g->spare_bytes = get_unaligned_le16(p + 84);
+		g->pages_per_block = get_unaligned_le32(p + 92);
+		g->blocks = get_unaligned_le32(p + 96) * luns;
+		g->onfi = true;
+		ok = g->page_bytes && g->spare_bytes && g->pages_per_block && g->blocks;
+	}
+out:
+	nfc_ctl_reset(n);        /* leave the controller clean for the next op, whatever happened above */
+	kfree(p);
+	return ok;
 }
 
 /* the chip's status byte: bit 6 ready, bit 7 not write protected, bit 0 last program or erase failed */
@@ -442,6 +488,60 @@ static int dbg_stats_show(struct seq_file *m, void *unused)
 }
 DEFINE_SHOW_ATTRIBUTE(dbg_stats);
 
+/* "id": the chip's eight READ ID bytes as hex, so the backup tool can record which flash this machine has. */
+static int dbg_id_show(struct seq_file *m, void *unused)
+{
+	struct thea_nfc *n = m->private;
+	seq_printf(m, "%02x %02x %02x %02x %02x %02x %02x %02x\n",
+		   n->id[0], n->id[1], n->id[2], n->id[3], n->id[4], n->id[5], n->id[6], n->id[7]);
+	return 0;
+}
+DEFINE_SHOW_ATTRIBUTE(dbg_id);
+
+/* "geometry": the page/block layout the driver is using, and whether it came from the chip's ONFI parameter page.
+ * Anyone bringing up a different (pin-compatible) chip reads this to see what the chip reports. */
+static int dbg_geom_show(struct seq_file *m, void *unused)
+{
+	struct thea_nfc *n = m->private;
+	seq_printf(m, "page_bytes %u\nspare_bytes %u\nraw_page %u\npages_per_block %u\nblocks %u\nsource %s\n",
+		   n->geom.page_bytes, n->geom.spare_bytes, n->geom.page_bytes + n->geom.spare_bytes,
+		   n->geom.pages_per_block, n->geom.blocks, n->geom.onfi ? "onfi" : "built-in");
+	return 0;
+}
+DEFINE_SHOW_ATTRIBUTE(dbg_geom);
+
+/* "read_clk_hz": the module clock used for reading. The backup tool lowers it to re-read a page that will not
+ * decode (a read-retry: marginal cells read truer when clocked slower), then restores it. This only changes the
+ * read clock; program and erase set write_clk_hz themselves in nfc_change(). Reading is otherwise side-effect-free. */
+static ssize_t dbg_rclk_read(struct file *f, char __user *ubuf, size_t len, loff_t *pos)
+{
+	struct thea_nfc *n = f->private_data;
+	char buf[24];
+	int l;
+	mutex_lock(&n->lock);
+	l = scnprintf(buf, sizeof buf, "%lu\n", clk_get_rate(n->mod));
+	mutex_unlock(&n->lock);
+	return simple_read_from_buffer(ubuf, len, pos, buf, l);
+}
+
+static ssize_t dbg_rclk_write(struct file *f, const char __user *ubuf, size_t len, loff_t *pos)
+{
+	struct thea_nfc *n = f->private_data;
+	unsigned long hz;
+	int ret = kstrtoul_from_user(ubuf, len, 0, &hz);
+
+	if (ret) return ret;
+	mutex_lock(&n->lock);
+	ret = clk_set_rate(n->mod, hz);
+	mutex_unlock(&n->lock);
+	if (ret) dev_err(n->dev, "could not set the read clock to %lu Hz: %d\n", hz, ret);
+	return ret ? ret : (ssize_t)len;
+}
+
+static const struct file_operations dbg_rclk_fops = {
+	.owner = THIS_MODULE, .open = simple_open, .read = dbg_rclk_read, .write = dbg_rclk_write, .llseek = default_llseek,
+};
+
 static int thea_nfc_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
@@ -482,11 +582,58 @@ static int thea_nfc_probe(struct platform_device *pdev)
 	nfc_ctl_reset(n);
 	ret = nfc_read_id(n, id);
 	if (ret) { dev_err(dev, "no answer to READ ID (%d)\n", ret); goto off_all; }
+	memcpy(n->id, id, sizeof n->id);
 	dev_info(dev, "NAND ID %02x %02x %02x %02x %02x\n", id[0], id[1], id[2], id[3], id[4]);
+
+	/* Geometry. The built-in one is this chip's; always try ONFI so the "geometry" file is right (and to confirm a
+	 * second-source chip of the same layout). ONFI is best-effort: if it does not answer, the built-in geometry stays. */
+	n->geom.page_bytes = THEA_DATA_SIZE;                      /* 2048 */
+	n->geom.spare_bytes = THEA_RAW176 - THEA_DATA_SIZE;       /* 128: the real spare, both codewords */
+	n->geom.pages_per_block = THEA_PAGES_PER_BLOCK;           /* 64 */
+	n->geom.blocks = THEA_BLOCKS;                             /* 4096 */
+	{
+		struct thea_geom g = {0};
+		bool known = !memcmp(id, want, sizeof want);
+		if (nfc_read_onfi(n, &g)) {
+			dev_info(dev, "ONFI geometry: %u-byte page + %u spare (%u raw), %u pages/block, %u blocks\n",
+				 g.page_bytes, g.spare_bytes, g.page_bytes + g.spare_bytes, g.pages_per_block, g.blocks);
+			/* For the known part the data path uses the compile-time framing, so keep the built-in geometry as
+			 * what we report unless ONFI agrees (then adopt it, which only sets source=onfi). An unknown part has
+			 * nothing else, so take ONFI and let the gate below decide whether that geometry is safe to use. */
+			if (!known || (g.page_bytes + g.spare_bytes == THEA_RAW176 && g.pages_per_block == THEA_PAGES_PER_BLOCK))
+				n->geom = g;
+			else
+				dev_warn(dev, "ONFI geometry differs from the built-in one; keeping built-in for the known part\n");
+		} else {
+			dev_info(dev, "no ONFI parameter page; using the built-in geometry (2048+128, 64, 4096)\n");
+		}
+	}
+
 	if (memcmp(id, want, sizeof want)) {
-		dev_err(dev, "unexpected NAND ID (expected 98 dc 91 15 76); refusing to continue\n");
-		ret = -ENODEV;
-		goto off_all;
+		/* The THEA1200 is heavily cost-reduced and the populated flash is not guaranteed to be one part; do not
+		 * hard-wire a single chip. The ID is always logged and written into the backup's .details. A different
+		 * chip can only be read safely if its page framing matches this build (the FTL/ECC and the raw page size
+		 * are compile-time and specific to the known part). So an unknown chip is allowed only with the override
+		 * AND only when ONFI confirms the same geometry (the usual second-source case); a different geometry is
+		 * refused rather than read at the wrong raster. Runtime geometry for other page sizes is a later step. */
+		u32 raw = n->geom.page_bytes + n->geom.spare_bytes;
+		if (!allow_unknown_nand) {
+			dev_err(dev, "unexpected NAND ID (known is 98 dc 91 15 76); refusing. Set allow_unknown_nand=1 to read a same-geometry chip anyway\n");
+			ret = -ENODEV;
+			goto off_all;
+		}
+		if (!n->geom.onfi) {
+			dev_err(dev, "unknown NAND and no ONFI parameter page: cannot confirm the geometry; refusing\n");
+			ret = -ENODEV;
+			goto off_all;
+		}
+		if (raw != THEA_RAW176 || n->geom.pages_per_block != THEA_PAGES_PER_BLOCK || n->geom.blocks > THEA_BLOCKS) {
+			dev_err(dev, "unknown NAND geometry (%u raw, %u pages/block, %u blocks) differs from this build (%u/%u/%u); a raw backup needs a matching build. Refusing\n",
+				raw, n->geom.pages_per_block, n->geom.blocks, THEA_RAW176, THEA_PAGES_PER_BLOCK, THEA_BLOCKS);
+			ret = -ENODEV;
+			goto off_all;
+		}
+		dev_warn(dev, "unknown NAND ID but the same geometry as the known part; continuing for raw operations (allow_unknown_nand=1)\n");
 	}
 	dev_info(dev, "NAND status 0x%02x\n", nfc_read_status(n));
 	ret = thea_vote_init(&n->vote, votes);
@@ -497,6 +644,9 @@ static int thea_nfc_probe(struct platform_device *pdev)
 	debugfs_create_file("page", 0600, n->dbg, n, &dbg_page_fops);
 	debugfs_create_file("stats", 0400, n->dbg, n, &dbg_stats_fops);
 	debugfs_create_file("raw176", 0400, n->dbg, n, &dbg_raw_fops);
+	debugfs_create_file("id", 0400, n->dbg, n, &dbg_id_fops);
+	debugfs_create_file("geometry", 0400, n->dbg, n, &dbg_geom_fops);
+	debugfs_create_file("read_clk_hz", 0600, n->dbg, n, &dbg_rclk_fops);
 #if IS_ENABLED(CONFIG_MTD)
 	debugfs_create_file("update176", 0200, n->dbg, n, &dbg_update_fops);
 #endif

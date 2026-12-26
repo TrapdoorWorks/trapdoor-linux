@@ -379,12 +379,28 @@ copy_from_stock() {
     # a loop device set up by hand: the same few steps with BusyBox on the machine as on any Linux
     L=$(losetup -f) && losetup -r -o $off $L $R 2>/dev/null && mount -t squashfs -o ro $L /sq ||
       { echo "note: a part of resources.bod at $off would not open"; losetup -d $L 2>/dev/null; continue; }
-    find /sq -name '*.vhd' -o -name '*.uae' | while read -r f; do
+    # every kind of disk image the launcher uses, not just .vhd/.uae: .hdf hardfiles and CD32 .cue/.bin too (case-insensitive: some are .HDF)
+    find /sq \( -iname '*.vhd' -o -iname '*.uae' -o -iname '*.hdf' -o -iname '*.iso' -o -iname '*.cue' -o -iname '*.bin' -o -iname '*.adf' -o -iname '*.img' \) | while read -r f; do
       keep "$f" $top/Disks && echo "$f" >> /tmp/disks
     done
     umount /sq; losetup -d $L 2>/dev/null
   done < /tmp/squashfs
   [ -s /tmp/disks ] || { fail "no disk images were copied"; return; }
+
+  # the built-in games are gzip streams inside resources.bod (amiberry save states, .uss), each carrying its own name.
+  # List their offsets and names, then carve each with tail+gunzip: no decompression is needed to find them.
+  step "copying your built-in games"
+  mkdir -p $top/Games
+  : > /tmp/games
+  thea-install gzips $R | while read -r off name; do
+    case "$name" in *.uss) ;; *) continue ;; esac   # only the save states, never a stray match in the data
+    if [ -f "$top/Games/$name" ]; then echo "$name is already on the stick: left as it is"; echo "$name" >> /tmp/games; continue; fi
+    tail -c +$((off+1)) "$R" 2>/dev/null | gunzip > "$top/Games/$name.part" 2>/dev/null
+    if [ -s "$top/Games/$name.part" ]; then mv "$top/Games/$name.part" "$top/Games/$name"; echo "copied $name"; echo "$name" >> /tmp/games
+    else rm -f "$top/Games/$name.part"; echo "note: could not unpack $name"; fi
+  done
+  [ -s /tmp/games ] || echo "note: no built-in games were found (an older stock version may not carry them)"
+
   sync || { fail "cannot write to the stick"; return; }
   echo; echo "DONE. Your files are in THEA1200 on the stick. They are licensed to you: do not share them."
 }
