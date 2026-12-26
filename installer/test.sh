@@ -156,6 +156,22 @@ gcc -O2 -Wall -Werror -I"$REPO/kernel/nand/ftl" -o "$W/test-scan" "$HERE/test-sc
 "$W/test-scan" || fail "the scan of the stock layout"
 rm -f "$W/test-scan"
 
+# the built-in games, unpacked as the installer does it: the last one is damaged and must not get its name
+if BB=$(command -v busybox); then
+  G=$W/games; mkdir -p "$G"
+  for n in 1 2 3; do head -c 300000 /dev/urandom > "$G/$n.uss"; (cd "$G" && gzip -k $n.uss); done
+  { head -c 777 /dev/zero; cat "$G/1.uss.gz"; echo "something else"; cat "$G/2.uss.gz"; head -c 99 /dev/zero; cat "$G/3.uss.gz"; } > "$G/bod"
+  printf '\377\377' | dd of="$G/bod" bs=1 seek=$(($(stat -c %s "$G/bod") - 150000)) conv=notrunc status=none
+  mkdir -p "$G/out"
+  { sed -n '/^unpack()/,/^}/p' "$HERE/init" | sed 's|/proc/sys/vm/drop_caches|/dev/null|'
+    echo 'R=$1; while read -r off name; do unpack $off "$2/$name" && echo "$name"; done; true'; } > "$G/unpack.sh"
+  got=$("$W/thea-install" gzips "$G/bod" | "$BB" sh "$G/unpack.sh" "$G/bod" "$G/out" | tr '\n' ' ')
+  [ "$got" = "1.uss 2.uss " ] || fail "games unpacked: $got"
+  cmp "$G/1.uss" "$G/out/1.uss" && cmp "$G/2.uss" "$G/out/2.uss" || fail "a game is not what was packed"
+  [ "$(ls "$G/out" | wc -l)" = 2 ] || fail "a damaged game was left behind"
+  rm -rf "$G"
+fi
+
 # any pattern of bad blocks: thousands against the placement alone, then whole installs read back as the machine would
 gcc -O2 -Wall -Werror -I"$REPO/kernel/nand/ftl" -o "$W/test-bad" "$HERE/test-bad.c" "$REPO/kernel/nand/ftl/thea_nand.c"
 "$W/test-bad" fit 20000 || fail "placing around bad blocks"

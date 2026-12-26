@@ -353,6 +353,16 @@ keep() {   # <file> <folder>: never over a file that is there, which may hold sa
   if [ -f "$t" ]; then echo "${1##*/} is already on the stick: left as it is"; return 0; fi
   cp "$1" "$t.part" && mv "$t.part" "$t" && echo "copied ${1##*/}"
 }
+# gunzip checks the stream's own checksum and length: only a file that passes gets its name. A second try reads the NAND
+# again, not the page cache.
+unpack() {   # <offset in resources.bod> <file>
+  for try in 1 2; do
+    tail -c +$(($1+1)) "$R" 2>/dev/null | gunzip > "$2.part" 2>/dev/null && [ -s "$2.part" ] && mv "$2.part" "$2" && return 0
+    rm -f "$2.part"
+    echo 3 > /proc/sys/vm/drop_caches
+  done
+  return 1
+}
 copy_from_stock() {
   step "opening your stock system"
   rmmod thea_nand_blk 2>/dev/null
@@ -374,14 +384,14 @@ copy_from_stock() {
   step "copying your disk images"
   R=/stock/usr/share/manhattan/resources.bod
   thea-install squashfs $R > /tmp/squashfs || { fail "cannot read resources.bod"; return; }
-  : > /tmp/disks
+  : > /tmp/disks; : > /tmp/lost
   while read -r off len; do
     # a loop device set up by hand: the same few steps with BusyBox on the machine as on any Linux
     L=$(losetup -f) && losetup -r -o $off $L $R 2>/dev/null && mount -t squashfs -o ro $L /sq ||
-      { echo "note: a part of resources.bod at $off would not open"; losetup -d $L 2>/dev/null; continue; }
+      { echo "note: a part of resources.bod at $off would not open"; echo "part of resources.bod at $off" >> /tmp/lost; losetup -d $L 2>/dev/null; continue; }
     # every kind of disk image the launcher uses, not just .vhd/.uae: .hdf hardfiles and CD32 .cue/.bin too (case-insensitive: some are .HDF)
     find /sq \( -iname '*.vhd' -o -iname '*.uae' -o -iname '*.hdf' -o -iname '*.iso' -o -iname '*.cue' -o -iname '*.bin' -o -iname '*.adf' -o -iname '*.img' \) | while read -r f; do
-      keep "$f" $top/Disks && echo "$f" >> /tmp/disks
+      if keep "$f" $top/Disks; then echo "$f" >> /tmp/disks; else echo "${f##*/}" >> /tmp/lost; fi
     done
     umount /sq; losetup -d $L 2>/dev/null
   done < /tmp/squashfs
@@ -395,18 +405,23 @@ copy_from_stock() {
   thea-install gzips $R | while read -r off name; do
     case "$name" in *.uss) ;; *) continue ;; esac   # only the save states, never a stray match in the data
     if [ -f "$top/Games/$name" ]; then echo "$name is already on the stick: left as it is"; echo "$name" >> /tmp/games; continue; fi
-    tail -c +$((off+1)) "$R" 2>/dev/null | gunzip > "$top/Games/$name.part" 2>/dev/null
-    if [ -s "$top/Games/$name.part" ]; then mv "$top/Games/$name.part" "$top/Games/$name"; echo "copied $name"; echo "$name" >> /tmp/games
-    else rm -f "$top/Games/$name.part"; echo "note: could not unpack $name"; fi
+    if unpack $off "$top/Games/$name"; then echo "copied $name"; echo "$name" >> /tmp/games
+    else echo "could not unpack $name: it is left out"; echo "$name" >> /tmp/lost; fi
   done
   [ -s /tmp/games ] || echo "note: no built-in games were found (an older stock version may not carry them)"
 
   sync || { fail "cannot write to the stick"; return; }
+  if [ -s /tmp/lost ]; then
+    echo; echo "These could not be copied:"; cat /tmp/lost
+    fail "not every file was copied. The files named as copied are good"; return
+  fi
   echo; echo "DONE. Your files are in THEA1200 on the stick. They are licensed to you: do not share them."
 }
 copy_files() {
   copy_from_stock
   umount /sq 2>/dev/null; umount /stock 2>/dev/null; rmmod thea_nand_blk 2>/dev/null
+  # what the reading took, for the log: the driver says it when it is unloaded, below the console's level
+  dmesg | grep 'thea_nand_blk: .* pages read' | tail -n 1 | sed 's/.*thea_nand_blk: /NAND: /'
 }
 
 update_files() {
