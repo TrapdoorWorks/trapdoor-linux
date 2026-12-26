@@ -144,9 +144,9 @@ void thea_blk_detach(void)
 {
 	struct thea_dev *d = thea;
 	if (!d) return;
-	pr_info("thea_nand_blk: %llu pages read, %llu uncorrectable, %llu recovered by a slower re-read\n",
-		(unsigned long long)d->ftl.st.pages_read, (unsigned long long)d->ftl.st.pages_bad_ecc,
-		(unsigned long long)d->ftl.st.pages_retried);
+	pr_warn("thea_nand_blk: %llu pages read, %llu bits corrected, %llu uncorrectable, %llu recovered by a slower re-read\n",
+		(unsigned long long)d->ftl.st.pages_read, (unsigned long long)d->ftl.st.bits_corrected,
+		(unsigned long long)d->ftl.st.pages_bad_ecc, (unsigned long long)d->ftl.st.pages_retried);
 	for (unsigned i = 0; i < THEA_MAX_PARTS; i++) thea_del_disk(d->disks[i]);
 	if (d->major > 0) unregister_blkdev(d->major, "thea");
 	thea_ftl_close(&d->ftl);
