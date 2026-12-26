@@ -1,8 +1,8 @@
 /* thea_nand: logical (read-only) access to the THEA1200 raw NAND.
  *
- * Portable C, no OS dependencies: the caller supplies a raw page reader (2112 bytes = 2048 data + 64 spare,
+ * Portable C, no OS dependencies: the caller supplies a raw page reader (2176 bytes = 2048 data + 128 spare,
  * exactly what thea-nfc reads with the controller's ECC and randomizer off) and gets back
- *   - the descrambled, BCH-corrected pages        (thea_page_decode)
+ *   - the descrambled, BCH-corrected pages        (thea_page_decode / thea_page_decode176)
  *   - the flash translation layer's logical map   (thea_ftl_open)
  *   - the logical image, 4 KB at a time           (thea_ftl_read_unit / thea_ftl_read)
  * Everything here is a port of the offline analysis in ../tools (see ../README.md and ../ecc-notes.md);
@@ -35,7 +35,7 @@
 #define THEA_PAGE_BAD_ECC  (-1)      /* more than 32 bit errors in the covered part of the page */
 
 /* Raw page reader. phys_page = block * 64 + page. Returns 0 on success, nonzero on I/O error. */
-typedef int (*thea_read_raw_fn)(void *ctx, uint32_t phys_page, uint8_t raw[THEA_RAW_SIZE]);
+typedef int (*thea_read_raw_fn)(void *ctx, uint32_t phys_page, uint8_t raw[THEA_RAW176]);
 
 /* Build the scrambler and BCH tables. Call once, before anything else. */
 void thea_nand_init(void);

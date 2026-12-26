@@ -48,9 +48,9 @@ static struct file *raw_file;                          /* test backend only */
 
 static int thea_raw_read(void *ctx, uint32_t pg, uint8_t *raw)
 {
-	loff_t pos = (loff_t)pg * THEA_RAW_SIZE;
-	ssize_t n = kernel_read(raw_file, raw, THEA_RAW_SIZE, &pos);
-	return n == THEA_RAW_SIZE ? 0 : -EIO;
+	loff_t pos = (loff_t)pg * THEA_RAW176;
+	ssize_t n = kernel_read(raw_file, raw, THEA_RAW176, &pos);
+	return n == THEA_RAW176 ? 0 : -EIO;
 }
 
 static blk_status_t thea_queue_rq(struct blk_mq_hw_ctx *hctx, const struct blk_mq_queue_data *bd)

@@ -360,7 +360,7 @@ out:
 
 static int nfc_read_page(void *ctx, uint32_t row, uint8_t *out)
 {
-	return nfc_read_page_len(ctx, row, out, THEA_RAW_SIZE);
+	return nfc_read_page_len(ctx, row, out, THEA_RAW176);
 }
 
 /* the fresh layout reads the whole 2176-byte page, once: the two BCH codewords correct what a vote would */
@@ -399,16 +399,16 @@ static int thea_nfc_read_slow(void *ctx, uint32_t pg, uint8_t *raw)
 	return ret ? -EIO : 0;
 }
 
-/* debugfs (root only): "page" selects a physical page (write its number), reading it returns the 2112 raw bytes
+/* debugfs (root only): "page" selects a physical page (write its number), reading it returns the 2176 raw bytes
  * (with the vote, like the block path); "stats" shows the vote counters. Used to compare against thea-nfc on the board. */
 static ssize_t dbg_page_read(struct file *f, char __user *ubuf, size_t len, loff_t *pos)
 {
 	struct thea_nfc *n = f->private_data;
-	u8 *raw = kmalloc(THEA_RAW_SIZE, GFP_KERNEL);
+	u8 *raw = kmalloc(THEA_RAW176, GFP_KERNEL);
 	ssize_t ret;
 	if (!raw) return -ENOMEM;
 	ret = thea_nfc_read(n, n->dbg_page, raw);
-	if (!ret) ret = simple_read_from_buffer(ubuf, len, pos, raw, THEA_RAW_SIZE);
+	if (!ret) ret = simple_read_from_buffer(ubuf, len, pos, raw, THEA_RAW176);
 	kfree(raw);
 	return ret;
 }

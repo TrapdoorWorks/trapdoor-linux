@@ -270,17 +270,20 @@ void thea_page_encode176(const uint8_t data[THEA_DATA_SIZE], const uint8_t tag[8
 #define NO_LOC 0xFFFFFFFFu
 #define TAG_DATA 0xc0                       /* spare tag byte 1 of a data page in an even block */
 
-static int read_decode(struct thea_ftl *f, uint32_t blk, unsigned pg, uint8_t plain[THEA_RAW_SIZE])
+/* full=0: decode only the first codeword (data bytes 0..1023 + the page tag), enough to read a page's tag while
+ * scanning. full=1: decode both codewords of the whole 2176-byte page, so data bytes 1024..2047 are ECC-corrected
+ * too; used to serve file data, where an uncorrected flip in the second half would otherwise go out silently. */
+static int read_decode(struct thea_ftl *f, uint32_t blk, unsigned pg, uint8_t plain[THEA_RAW176], int full)
 {
 	uint32_t phys = blk * THEA_PAGES_PER_BLOCK + pg;
 	if (f->read_raw(f->ctx, phys, f->raw)) return -EIO_;
 	f->st.pages_read++;
-	int n = thea_page_decode(f->raw, pg, plain);
+	int n = full ? thea_page_decode176(f->raw, pg, plain) : thea_page_decode(f->raw, pg, plain);
 	/* Read-retry: a page that will not decode may be a marginal cell read non-deterministically. When the context
 	 * offers a slower reader, read it again more slowly and decode once more before giving up (the stock firmware
 	 * does the same, plus a per-vendor Vref shift). Keeps the normal path free of any extra decode. */
 	if (n == THEA_PAGE_BAD_ECC && f->read_raw_slow && !f->read_raw_slow(f->ctx, phys, f->raw)) {
-		int n2 = thea_page_decode(f->raw, pg, plain);
+		int n2 = full ? thea_page_decode176(f->raw, pg, plain) : thea_page_decode(f->raw, pg, plain);
 		if (n2 != THEA_PAGE_BAD_ECC) { n = n2; f->st.pages_retried++; }
 	}
 	if (n > 0) f->st.bits_corrected += n;
@@ -371,19 +374,19 @@ int thea_ftl_open(struct thea_ftl *f, thea_read_raw_fn rd, void *ctx, enum thea_
 	f->read_raw = rd; f->ctx = ctx; f->strict = 1;
 	f->loc = THEA_ALLOC(THEA_MAX_UNITS * sizeof *f->loc);
 	f->seq = THEA_ALLOC(THEA_MAX_UNITS * sizeof *f->seq);
-	f->scratch = THEA_ALLOC(3 * THEA_RAW_SIZE + THEA_UNIT_SIZE);
+	f->scratch = THEA_ALLOC(3 * THEA_RAW176 + THEA_UNIT_SIZE);
 	if (!f->loc || !f->seq || !f->scratch) { thea_ftl_close(f); return -ENOMEM_; }
-	f->raw = f->scratch; f->pl = f->raw + THEA_RAW_SIZE; f->pl2 = f->pl + THEA_RAW_SIZE; f->unitbuf = f->pl2 + THEA_RAW_SIZE;
+	f->raw = f->scratch; f->pl = f->raw + THEA_RAW176; f->pl2 = f->pl + THEA_RAW176; f->unitbuf = f->pl2 + THEA_RAW176;
 	pl = f->pl; pl2 = f->pl2;
 	memset(f->loc, 0xff, THEA_MAX_UNITS * sizeof *f->loc);
 	memset(f->seq, 0, THEA_MAX_UNITS * sizeof *f->seq);
 
 	for (uint32_t b = 0; b < THEA_BLOCKS; b += 2) {
-		int n = read_decode(f, b, 0, pl);
+		int n = read_decode(f, b, 0, pl, 0);
 		if (n == -EIO_) { thea_ftl_close(f); return -EIO_; }
 		if (n == THEA_PAGE_BAD_ECC) { skip_pair(f, b); continue; }       /* factory bad block, boot0 area, or damage */
 		if (n < 0 || pl[THEA_DATA_SIZE + 1] != TAG_DATA) continue;      /* not a data block (erased, free) */
-		n = read_decode(f, b + 1, 0, pl2);
+		n = read_decode(f, b + 1, 0, pl2, 0);
 		if (n == -EIO_) { thea_ftl_close(f); return -EIO_; }
 		if (n < 0) { if (n == THEA_PAGE_BAD_ECC) skip_pair(f, b); continue; }
 		uint16_t seq = (pl2[THEA_DATA_SIZE + 2] << 8) | pl2[THEA_DATA_SIZE + 3];
@@ -391,7 +394,7 @@ int thea_ftl_open(struct thea_ftl *f, thea_read_raw_fn rd, void *ctx, enum thea_
 
 		int done = 0;
 		if (mode == THEA_SCAN_FOOTER) {
-			n = read_decode(f, b, 63, pl2);
+			n = read_decode(f, b, 63, pl2, 0);
 			if (n == -EIO_) { thea_ftl_close(f); return -EIO_; }
 			if (n >= 0) {                                              /* footer: 63 little-endian u32 tags */
 				uint32_t tags[63]; int ok = 1;
@@ -409,7 +412,7 @@ int thea_ftl_open(struct thea_ftl *f, thea_read_raw_fn rd, void *ctx, enum thea_
 		}
 		if (!done) {
 			for (unsigned p = 0; p < 63; p++) {
-				n = read_decode(f, b, p, pl2);
+				n = read_decode(f, b, p, pl2, 0);
 				if (n == -EIO_) { thea_ftl_close(f); return -EIO_; }
 				if (n == THEA_PAGE_BAD_ECC) f->st.scan_lost_pages++;
 				if (n < 0 || pl2[THEA_DATA_SIZE + 1] != TAG_DATA) continue;
@@ -436,7 +439,7 @@ int thea_ftl_read_unit(struct thea_ftl *f, uint32_t unit, uint8_t buf[THEA_UNIT_
 	if (loc == NO_LOC) { memset(buf, 0xff, THEA_UNIT_SIZE); return 0; }
 	uint32_t blk = loc >> 6; unsigned pg = loc & 63;
 	for (int half = 0; half < 2; half++) {
-		int n = read_decode(f, blk + half, pg, pl);
+		int n = read_decode(f, blk + half, pg, pl, 1);
 		if (n == -EIO_ || (n == THEA_PAGE_BAD_ECC && f->strict)) return -EIO_;
 		memcpy(buf + half * THEA_DATA_SIZE, pl, THEA_DATA_SIZE);
 	}
