@@ -68,6 +68,7 @@ struct thea_stats {
 	uint64_t pages_read;
 	uint64_t bits_corrected;
 	uint64_t pages_bad_ecc;
+	uint64_t pages_retried;          /* pages that failed to decode at the normal clock but decoded after a slower re-read */
 	uint32_t pairs_used;             /* even/odd block pairs that carry data */
 	uint32_t pairs_skipped_bad;      /* pairs ignored because page 0 of either block failed its ECC (factory bad blocks, boot0) */
 	uint32_t scan_lost_pages;        /* pages whose tag could not be read at mount (ECC failure in a data block): their unit may
@@ -79,6 +80,7 @@ struct thea_stats {
 
 struct thea_ftl {
 	thea_read_raw_fn read_raw;
+	thea_read_raw_fn read_raw_slow;  /* optional: re-read a page more slowly for a read-retry; NULL disables it */
 	void *ctx;
 	uint32_t *loc;                   /* per logical unit: (even block << 6) | page, or 0xFFFFFFFF if unmapped */
 	uint16_t *seq;                   /* per logical unit: sequence number of the winning copy */

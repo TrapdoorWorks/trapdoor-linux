@@ -272,9 +272,17 @@ void thea_page_encode176(const uint8_t data[THEA_DATA_SIZE], const uint8_t tag[8
 
 static int read_decode(struct thea_ftl *f, uint32_t blk, unsigned pg, uint8_t plain[THEA_RAW_SIZE])
 {
-	if (f->read_raw(f->ctx, blk * THEA_PAGES_PER_BLOCK + pg, f->raw)) return -EIO_;
+	uint32_t phys = blk * THEA_PAGES_PER_BLOCK + pg;
+	if (f->read_raw(f->ctx, phys, f->raw)) return -EIO_;
 	f->st.pages_read++;
 	int n = thea_page_decode(f->raw, pg, plain);
+	/* Read-retry: a page that will not decode may be a marginal cell read non-deterministically. When the context
+	 * offers a slower reader, read it again more slowly and decode once more before giving up (the stock firmware
+	 * does the same, plus a per-vendor Vref shift). Keeps the normal path free of any extra decode. */
+	if (n == THEA_PAGE_BAD_ECC && f->read_raw_slow && !f->read_raw_slow(f->ctx, phys, f->raw)) {
+		int n2 = thea_page_decode(f->raw, pg, plain);
+		if (n2 != THEA_PAGE_BAD_ECC) { n = n2; f->st.pages_retried++; }
+	}
 	if (n > 0) f->st.bits_corrected += n;
 	if (n == THEA_PAGE_BAD_ECC) f->st.pages_bad_ecc++;
 	return n;

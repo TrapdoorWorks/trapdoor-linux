@@ -144,6 +144,9 @@ void thea_blk_detach(void)
 {
 	struct thea_dev *d = thea;
 	if (!d) return;
+	pr_info("thea_nand_blk: %llu pages read, %llu uncorrectable, %llu recovered by a slower re-read\n",
+		(unsigned long long)d->ftl.st.pages_read, (unsigned long long)d->ftl.st.pages_bad_ecc,
+		(unsigned long long)d->ftl.st.pages_retried);
 	for (unsigned i = 0; i < THEA_MAX_PARTS; i++) thea_del_disk(d->disks[i]);
 	if (d->major > 0) unregister_blkdev(d->major, "thea");
 	thea_ftl_close(&d->ftl);
@@ -152,7 +155,7 @@ void thea_blk_detach(void)
 }
 EXPORT_SYMBOL_GPL(thea_blk_detach);
 
-int thea_blk_attach(thea_read_raw_fn rd, void *ctx)
+int thea_blk_attach(thea_read_raw_fn rd, thea_read_raw_fn rd_slow, void *ctx)
 {
 	struct thea_dev *d;
 	int ret;
@@ -167,6 +170,7 @@ int thea_blk_attach(thea_read_raw_fn rd, void *ctx)
 	pr_info("thea_nand_blk: scanning the NAND\n");
 	ret = thea_ftl_open(&d->ftl, rd, ctx, THEA_SCAN_FOOTER);
 	if (ret) { pr_err("thea_nand_blk: scan failed: %d\n", ret); goto fail; }
+	d->ftl.read_raw_slow = rd_slow;    /* retry marginal data-page reads more slowly (NULL: no retry, e.g. the file backend) */
 	pr_info("thea_nand_blk: %u units mapped from %u block pairs, %llu bits corrected, %u pairs skipped, %u lost tags\n",
 		d->ftl.st.units_mapped, d->ftl.st.pairs_used, (unsigned long long)d->ftl.st.bits_corrected,
 		d->ftl.st.pairs_skipped_bad, d->ftl.st.scan_lost_pages);
@@ -217,7 +221,7 @@ static int __init thea_init(void)
 		return ret;
 	}
 	pr_info("thea_nand_blk: test backend %s\n", raw_dev);
-	ret = thea_blk_attach(thea_raw_read, NULL);
+	ret = thea_blk_attach(thea_raw_read, NULL, NULL);     /* file backend: no clock to slow, so no read-retry */
 	if (ret) { filp_close(raw_file, NULL); return ret; }
 	use_raw = true;
 	return 0;

@@ -84,6 +84,9 @@ MODULE_PARM_DESC(update, "allow writing the boot area, blocks 64..479, through d
 static ulong write_clk_hz = 9375000;
 module_param(write_clk_hz, ulong, 0444);
 MODULE_PARM_DESC(write_clk_hz, "NAND module clock during program and erase");
+static ulong read_retry_clk_hz = 9375000;
+module_param(read_retry_clk_hz, ulong, 0644);
+MODULE_PARM_DESC(read_retry_clk_hz, "slower module clock used to re-read a page that will not decode (block-device read-retry); 0 disables the retry");
 static uint mtd_first = 512;
 module_param(mtd_first, uint, 0444);
 static uint mtd_nblocks = 3580;
@@ -382,6 +385,20 @@ static int thea_nfc_read(void *ctx, uint32_t pg, uint8_t *raw)
 	return ret ? -EIO : 0;
 }
 
+/* Same read, but at the slower read_retry_clk_hz: the FTL calls this to retry a page that would not decode at the
+ * normal clock. The clock is lowered and restored under the lock, so no other access runs at the slow rate. */
+static int thea_nfc_read_slow(void *ctx, uint32_t pg, uint8_t *raw)
+{
+	struct thea_nfc *n = ctx;
+	int ret;
+	mutex_lock(&n->lock);
+	clk_set_rate(n->mod, read_retry_clk_hz);
+	ret = thea_vote_read(&n->vote, nfc_read_page, n, pg, raw);
+	clk_set_rate(n->mod, clk_hz);
+	mutex_unlock(&n->lock);
+	return ret ? -EIO : 0;
+}
+
 /* debugfs (root only): "page" selects a physical page (write its number), reading it returns the 2112 raw bytes
  * (with the vote, like the block path); "stats" shows the vote counters. Used to compare against thea-nfc on the board. */
 static ssize_t dbg_page_read(struct file *f, char __user *ubuf, size_t len, loff_t *pos)
@@ -652,7 +669,7 @@ static int thea_nfc_probe(struct platform_device *pdev)
 #endif
 
 	platform_set_drvdata(pdev, n);
-	ret = thea_fresh_none() ? 0 : thea_fresh_wanted() ? thea_fresh_attach(thea_nfc_read176, n) : thea_blk_attach(thea_nfc_read, n);
+	ret = thea_fresh_none() ? 0 : thea_fresh_wanted() ? thea_fresh_attach(thea_nfc_read176, n) : thea_blk_attach(thea_nfc_read, read_retry_clk_hz ? thea_nfc_read_slow : NULL, n);
 	if (ret) goto off_dbg;
 #if IS_ENABLED(CONFIG_MTD)
 	if (mtd) {
