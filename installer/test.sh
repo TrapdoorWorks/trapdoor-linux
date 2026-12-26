@@ -151,6 +151,11 @@ printf '0\n2\n4\n6\n' > "$W/bad4"
 printf '482\n498\n' > "$W/bad4"
 "$W/thea-install" --bad "$W/bad4" --chip "$W/chip" fits "$W/one" && fail "installed with no whole U-Boot"
 
+# reading the stock layout with damage in it: the right data or a refusal, never an older copy
+gcc -O2 -Wall -Werror -I"$REPO/kernel/nand/ftl" -o "$W/test-scan" "$HERE/test-scan.c" "$REPO/kernel/nand/ftl/thea_nand.c"
+"$W/test-scan" || fail "the scan of the stock layout"
+rm -f "$W/test-scan"
+
 # any pattern of bad blocks: thousands against the placement alone, then whole installs read back as the machine would
 gcc -O2 -Wall -Werror -I"$REPO/kernel/nand/ftl" -o "$W/test-bad" "$HERE/test-bad.c" "$REPO/kernel/nand/ftl/thea_nand.c"
 "$W/test-bad" fit 20000 || fail "placing around bad blocks"

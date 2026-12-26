@@ -70,7 +70,10 @@ struct thea_stats {
 	uint64_t pages_bad_ecc;
 	uint64_t pages_retried;          /* pages that failed to decode at the normal clock but decoded after a slower re-read */
 	uint32_t pairs_used;             /* even/odd block pairs that carry data */
-	uint32_t pairs_skipped_bad;      /* pairs ignored because page 0 of either block failed its ECC (factory bad blocks, boot0) */
+	uint32_t pairs_skipped_bad;      /* pairs left out as expected: boot0 and the boot package, and blocks marked bad */
+	uint32_t pairs_rescued;          /* pairs whose page 0 was unreadable, identified by another page of the block */
+	uint32_t pairs_unreadable;       /* unmarked pairs where no page would say what the pair holds: data may be missing, or come
+	                                  * from an OLDER copy. Like scan_lost_pages, anything above 0 deserves a loud warning. */
 	uint32_t scan_lost_pages;        /* pages whose tag could not be read at mount (ECC failure in a data block): their unit may
 	                                  * be served from an OLDER copy. Anything above 0 deserves a loud warning. */
 	uint32_t units_mapped;
@@ -89,6 +92,7 @@ struct thea_ftl {
 	unsigned nparts;                 /* partition table entries (0 if no valid copy of the MBR was found) */
 	struct thea_part part[THEA_MAX_PARTS];
 	uint16_t skipped[THEA_MAX_SKIPPED];   /* first even blocks of the pairs counted in pairs_skipped_bad */
+	uint16_t unreadable;             /* even block of the first pair counted in pairs_unreadable */
 	uint8_t *scratch;                /* working buffers (kept off the stack so this also fits kernel stacks) */
 	uint8_t *raw, *pl, *pl2, *unitbuf;
 	int strict;                      /* nonzero: reading a page with an uncorrectable ECC error fails (default 1) */
@@ -96,8 +100,10 @@ struct thea_ftl {
 
 /* Not thread safe: the context owns its scratch buffers, so serialize all calls on one thea_ftl (the kernel driver holds a mutex). */
 /* Scan the chip, build the logical map and read the partition table (f->nparts is 0 if no copy of the MBR passes its
- * magic and CRC check; the map is still usable then, up to THEA_MAX_UNITS). Returns 0, or a negative errno-style value. */
-int  thea_ftl_open(struct thea_ftl *f, thea_read_raw_fn rd, void *ctx, enum thea_scan_mode mode);
+ * magic and CRC check; the map is still usable then, up to THEA_MAX_UNITS). rd_slow re-reads a page that will not decode,
+ * in the scan as well as later; NULL for none. Returns 0, or a negative errno-style value: check pairs_unreadable and
+ * scan_lost_pages too. */
+int  thea_ftl_open(struct thea_ftl *f, thea_read_raw_fn rd, thea_read_raw_fn rd_slow, void *ctx, enum thea_scan_mode mode);
 void thea_ftl_close(struct thea_ftl *f);
 
 /* Read logical unit n (4096 bytes). Unmapped units read as 0xFF. Returns 0 or a negative errno-style value. */

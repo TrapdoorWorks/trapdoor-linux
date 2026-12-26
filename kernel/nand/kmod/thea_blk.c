@@ -27,7 +27,7 @@ module_param(raw_dev, charp, 0444);
 MODULE_PARM_DESC(raw_dev, "test backend: file or block device with the raw NAND pages (2112 bytes each)");
 static bool force;
 module_param(force, bool, 0444);
-MODULE_PARM_DESC(force, "attach even if some page tags were unreadable at mount (stale data possible)");
+MODULE_PARM_DESC(force, "attach even if some page tags or whole block pairs were unreadable at mount (stale data possible)");
 
 struct thea_dev;
 struct thea_disk {
@@ -168,16 +168,20 @@ int thea_blk_attach(thea_read_raw_fn rd, thea_read_raw_fn rd_slow, void *ctx)
 
 	thea_nand_init();
 	pr_info("thea_nand_blk: scanning the NAND\n");
-	ret = thea_ftl_open(&d->ftl, rd, ctx, THEA_SCAN_FOOTER);
+	ret = thea_ftl_open(&d->ftl, rd, rd_slow, ctx, THEA_SCAN_FOOTER);   /* rd_slow: read-retry for marginal pages, NULL for none */
 	if (ret) { pr_err("thea_nand_blk: scan failed: %d\n", ret); goto fail; }
-	d->ftl.read_raw_slow = rd_slow;    /* retry marginal data-page reads more slowly (NULL: no retry, e.g. the file backend) */
-	pr_info("thea_nand_blk: %u units mapped from %u block pairs, %llu bits corrected, %u pairs skipped, %u lost tags\n",
+	pr_info("thea_nand_blk: %u units mapped from %u block pairs, %llu bits corrected, %u pairs skipped, %u identified by a later page, %u unreadable, %u lost tags\n",
 		d->ftl.st.units_mapped, d->ftl.st.pairs_used, (unsigned long long)d->ftl.st.bits_corrected,
-		d->ftl.st.pairs_skipped_bad, d->ftl.st.scan_lost_pages);
+		d->ftl.st.pairs_skipped_bad, d->ftl.st.pairs_rescued, d->ftl.st.pairs_unreadable, d->ftl.st.scan_lost_pages);
 	if (!d->ftl.nparts) { pr_err("thea_nand_blk: no valid partition table in the image\n"); ret = -ENODEV; goto fail; }
 	if (d->ftl.st.scan_lost_pages && !force) {
 		pr_err("thea_nand_blk: %u page tags were unreadable: some units would come from an older copy; refusing (force=1 overrides)\n",
 		       d->ftl.st.scan_lost_pages);
+		ret = -EIO; goto fail;
+	}
+	if (d->ftl.st.pairs_unreadable && !force) {
+		pr_err("thea_nand_blk: %u block pairs cannot be read and carry no bad mark (the first is block %u): data may be missing or old; refusing (force=1 overrides)\n",
+		       d->ftl.st.pairs_unreadable, d->ftl.unreadable);
 		ret = -EIO; goto fail;
 	}
 	d->major = register_blkdev(0, "thea");

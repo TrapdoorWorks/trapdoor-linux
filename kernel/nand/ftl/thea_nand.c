@@ -3,6 +3,7 @@
  * ../README.md. No OS dependencies except <stdlib.h>/<string.h>, so it can move into a kernel module later. */
 #include "thea_compat.h"
 #include "thea_nand.h"
+#include "thea_mark.h"
 #include "thea_nand_consts.h"
 
 #define THEA_ERASED_MAX_ZEROS 16     /* a page with at most this many 0 bits counts as erased */
@@ -299,6 +300,32 @@ static void skip_pair(struct thea_ftl *f, uint32_t b)
 	f->st.pairs_skipped_bad++;
 }
 
+/* blocks below this hold boot0 and the boot package at fixed places: never pairs of the translation layer */
+#define FIXED_BLOCKS 60u
+
+/* is either block of the pair marked bad? 1, 0 or -EIO_ */
+static int pair_marked(struct thea_ftl *f, uint32_t b)
+{
+	static const uint8_t pages[] = THEA_MARK_PAGES;
+	for (unsigned h = 0; h < 2; h++)
+		for (unsigned i = 0; i < sizeof pages / sizeof *pages; i++) {
+			if (f->read_raw(f->ctx, (b + h) * THEA_PAGES_PER_BLOCK + pages[i], f->raw)) return -EIO_;
+			if (thea_page_marked(f->raw)) return 1;
+		}
+	return 0;
+}
+
+/* Page 0 of a block would not decode. Every page of a data block carries the same kind byte (even block) and sequence
+ * number (odd block), so the first page that does decode tells the same. THEA_PAGE_BAD_ECC if there is none. */
+static int rescue_tag(struct thea_ftl *f, uint32_t blk, uint8_t *plain)
+{
+	for (unsigned p = 1; p < 63; p++) {
+		int n = read_decode(f, blk, p, plain, 0);
+		if (n >= 0 || n == -EIO_) return n;
+	}
+	return THEA_PAGE_BAD_ECC;
+}
+
 /* Rule A: the copy with the greatest (sequence, block, page) wins. */
 static void offer(struct thea_ftl *f, uint32_t tag, uint16_t seq, uint32_t blk, unsigned pg)
 {
@@ -311,6 +338,11 @@ static void offer(struct thea_ftl *f, uint32_t tag, uint16_t seq, uint32_t blk, 
 	}
 	f->loc[tag] = loc;
 	f->seq[tag] = seq;
+}
+
+static void unreadable_pair(struct thea_ftl *f, uint32_t b)
+{
+	if (!f->st.pairs_unreadable++) f->unreadable = b;
 }
 
 static uint32_t crc32_zlib(const uint8_t *p, size_t n)
@@ -367,11 +399,11 @@ const struct thea_part *thea_ftl_find_part(const struct thea_ftl *f, const char 
 	return NULL;
 }
 
-int thea_ftl_open(struct thea_ftl *f, thea_read_raw_fn rd, void *ctx, enum thea_scan_mode mode)
+int thea_ftl_open(struct thea_ftl *f, thea_read_raw_fn rd, thea_read_raw_fn rd_slow, void *ctx, enum thea_scan_mode mode)
 {
 	uint8_t *pl, *pl2;
 	memset(f, 0, sizeof *f);
-	f->read_raw = rd; f->ctx = ctx; f->strict = 1;
+	f->read_raw = rd; f->read_raw_slow = rd_slow; f->ctx = ctx; f->strict = 1;
 	f->loc = THEA_ALLOC(THEA_MAX_UNITS * sizeof *f->loc);
 	f->seq = THEA_ALLOC(THEA_MAX_UNITS * sizeof *f->seq);
 	f->scratch = THEA_ALLOC(3 * THEA_RAW176 + THEA_UNIT_SIZE);
@@ -382,13 +414,29 @@ int thea_ftl_open(struct thea_ftl *f, thea_read_raw_fn rd, void *ctx, enum thea_
 	memset(f->seq, 0, THEA_MAX_UNITS * sizeof *f->seq);
 
 	for (uint32_t b = 0; b < THEA_BLOCKS; b += 2) {
-		int n = read_decode(f, b, 0, pl, 0);
+		int n = read_decode(f, b, 0, pl, 0), rescued = 0;
+		if (n == THEA_PAGE_BAD_ECC) {
+			int m = b < FIXED_BLOCKS ? 1 : pair_marked(f, b);
+			if (m < 0) { thea_ftl_close(f); return -EIO_; }
+			if (m) { skip_pair(f, b); continue; }                      /* as expected */
+			n = rescue_tag(f, b, pl);
+			rescued = 1;
+			if (n == THEA_PAGE_BAD_ECC) { unreadable_pair(f, b); continue; }
+		}
 		if (n == -EIO_) { thea_ftl_close(f); return -EIO_; }
-		if (n == THEA_PAGE_BAD_ECC) { skip_pair(f, b); continue; }       /* factory bad block, boot0 area, or damage */
 		if (n < 0 || pl[THEA_DATA_SIZE + 1] != TAG_DATA) continue;      /* not a data block (erased, free) */
 		n = read_decode(f, b + 1, 0, pl2, 0);
+		if (n == THEA_PAGE_BAD_ECC) {
+			int m = pair_marked(f, b);
+			if (m < 0) { thea_ftl_close(f); return -EIO_; }
+			if (m) { skip_pair(f, b); continue; }
+			n = rescue_tag(f, b + 1, pl2);
+			rescued = 1;
+			if (n == THEA_PAGE_BAD_ECC) { unreadable_pair(f, b); continue; }
+		}
 		if (n == -EIO_) { thea_ftl_close(f); return -EIO_; }
-		if (n < 0) { if (n == THEA_PAGE_BAD_ECC) skip_pair(f, b); continue; }
+		if (n < 0) continue;                                            /* erased */
+		f->st.pairs_rescued += rescued;
 		uint16_t seq = (pl2[THEA_DATA_SIZE + 2] << 8) | pl2[THEA_DATA_SIZE + 3];
 		f->st.pairs_used++;
 
