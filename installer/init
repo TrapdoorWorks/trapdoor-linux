@@ -360,7 +360,7 @@ copy_from_stock() {
   modprobe squashfs 2>/dev/null
   mkdir -p /stock /sq
   mount -t ext4 -o ro /dev/thea_rootfs /stock || { fail "no stock system was found on this machine"; return; }
-  top=${S%/trapdoor}/THEA1200
+  top=$S/files
 
   step "copying your Kickstart ROMs"
   n=0
@@ -386,7 +386,7 @@ copy_from_stock() {
   done < /tmp/squashfs
   [ -s /tmp/disks ] || { fail "no disk images were copied"; return; }
   sync || { fail "cannot write to the stick"; return; }
-  echo; echo "DONE. Your files are in THEA1200 on the stick. They are licensed to you: do not share them."
+  echo; echo "DONE. Your files are in trapdoor/files on the stick. They are licensed to you: do not share them."
 }
 copy_files() {
   copy_from_stock

@@ -71,7 +71,7 @@ need FEL.
 
 ## Your Kickstarts and disks
 
-On a machine with the stock system, "Copy my Kickstarts and disks" copies them to `THEA1200` on the stick. The NAND is
+On a machine with the stock system, "Copy my Kickstarts and disks" copies them to `trapdoor/files` on the stick (our own folder, beside the backups, so it never touches the stock `THEA1200` WHDLoad folder). The NAND is
 not written. They are licensed to their owner and not for sharing.
 
 ## Bad blocks
