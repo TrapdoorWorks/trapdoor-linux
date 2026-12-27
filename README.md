@@ -10,6 +10,18 @@ A small Linux system for the THEA1200 computer (Allwinner H6, 512 MB RAM, 512 MB
 
 This is an independent project. It is not made or endorsed by the maker of the THEA1200 or by any owner of the Amiga or Commodore names.
 
+## Two taps for bare metal
+
+One tap of the power button starts Linux. Two taps, with a USB stick in that is set up for [BareMetal1200](https://github.com/TrapdoorWorks/BareMetal1200), start the Amiga straight on the hardware, without Linux. Without such a stick, two taps start Linux as well. The stick holds:
+
+| File | |
+|---|---|
+| `baremetal/bin/Emu68.img` | BareMetal1200's Amiga |
+| `baremetal/configs/default.txt`, `baremetal/configs/<name>.cfg` | optional: the configuration to start; its `kickstart=` line names the ROM, relative to `baremetal/` |
+| `baremetal/roms/kick31.rom` | your Kickstart, if no configuration names one |
+
+The boot loader is only written by an install or a restore. `thea-update` leaves it as it is, so a machine that already runs Trapdoor Linux gets the double tap by installing again.
+
 ## Layout
 
 | Folder | What goes in it |

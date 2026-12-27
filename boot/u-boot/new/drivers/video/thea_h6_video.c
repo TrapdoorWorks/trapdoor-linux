@@ -13,6 +13,7 @@
 
 #include <dm.h>
 #include <dw_hdmi.h>
+#include <env.h>
 #include <fdtdec.h>
 #include <log.h>
 #include <stdio.h>
@@ -234,8 +235,14 @@ static int thea_h6_video_probe(struct udevice *dev)
 	if (!(gd->flags & GD_FLG_RELOC))
 		return 0;
 
+#ifdef THEA_ALWAYS_SCREEN		/* the build for FEL, see boot/build.sh */
 	writel(0x11717777, PL_CFG);
 	setbits_le32(PL_DATA, BIT(7));		/* floppy light: started */
+#else
+	/* the screen stays dark on the way to Linux: thea_screen is set for a double tap (cmd/thea_stick.h) */
+	if (!env_get("thea_screen"))
+		return -ENODEV;
+#endif
 
 	printf("thea-hdmi: clocks\n");
 	ret = clocks_on();
@@ -259,7 +266,9 @@ static int thea_h6_video_probe(struct udevice *dev)
 	uc_priv->bpix = VIDEO_BPP32;
 	video_set_flush_dcache(dev, 1);
 
+#ifdef THEA_ALWAYS_SCREEN
 	setbits_le32(PL_DATA, BIT(6));		/* hard drive light: done */
+#endif
 	printf("thea-hdmi: 1280x720 on\n");
 
 	return 0;

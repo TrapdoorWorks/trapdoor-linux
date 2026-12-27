@@ -28,13 +28,41 @@ cd "$W/u-boot"
 for p in "$HERE"/u-boot/*.patch; do patch -p1 -s < "$p"; done
 cp -r "$HERE/u-boot/new/." .
 C="./scripts/config --file .config"
-# what starts Linux: read the kernel and ramdisk from block 64, wait for the power button, boot
+# What the boot loader does: read the kernel and ramdisk from block 64, wait for the power button, boot Linux.
+# Two taps of the button, with a USB stick that holds baremetal/bin/Emu68.img, start that instead (bare metal, from
+# https://github.com/TrapdoorWorks/BareMetal1200), with the Kickstart that the stick's default configuration names, or
+# baremetal/roms/kick31.rom.
 # No random seed is passed on: the kernel seeds itself from the SoC's random generator.
-BOOTCMD='echo SRAMCHK; md.l 0x24ff0 4; md.l 0x25000 4; md.l 0x26000 4; md.l 0x27000 4; thea_nand id; if thea_nand load 64; then setenv bootargs "console=ttyS0,115200 console=tty1 earlycon=uart8250,mmio32,0x05000000 loglevel=7 printk.devkmsg=on printk.time=1 iomem=relaxed rdinit=/init"; if thea_nand wait; then booti 0x44000000 0x4c000000:${thea_initrd_size} 0x4fa00000; fi; else thea_nand fail; fi'
+# the sockets' 5 V (PM0 out, high) comes first, so that a stick is awake by the time the button is pressed
+# (names of their own: an environment variable hides a loop variable of the same name)
+POWER='setexpr.l thea_pc *0x07022024; setexpr thea_pc ${thea_pc} "|" 7; setexpr thea_pc ${thea_pc} "^" 6; mw.l 0x07022024 ${thea_pc}; setexpr.l thea_pd *0x07022034; setexpr thea_pd ${thea_pd} "|" 1; mw.l 0x07022034 ${thea_pd}; '
+# every drive is tried; Emu68.img is what says a drive has bare metal on it
+FIND='for thea_n in 0 1 2 3; do if test -z "${thea_dev}"; then if load usb ${thea_n} 0x44000000 baremetal/bin/Emu68.img; then setenv thea_dev ${thea_n}; fi; fi; done; '
+# from a configuration only the one key asked for is imported, so that no other key can hide a variable used here
+KICK='setenv config; setenv kickstart; setenv thea_size; '
+KICK+='if load usb ${thea_dev} 0x43200000 baremetal/configs/default.txt; then env import -t -r 0x43200000 ${filesize} config; fi; '
+KICK+='if test -n "${config}"; then if load usb ${thea_dev} 0x43200000 "baremetal/configs/${config}.cfg"; then env import -t -r 0x43200000 ${filesize} kickstart; fi; fi; '
+KICK+='if test -n "${kickstart}"; then if load usb ${thea_dev} 0x48000000 "baremetal/${kickstart}"; then setenv thea_size ${filesize}; fi; fi; '
+KICK+='if test -z "${thea_size}"; then if load usb ${thea_dev} 0x48000000 baremetal/roms/kick31.rom; then setenv thea_size ${filesize}; fi; fi; '
+# the AXI bus's clock is moved aside while its source is changed, then Emu68 is started
+EMU='thea_screen; setexpr.l axi *0x03001500; setexpr xtal ${axi} "&" 0xfcffffff; mw.l 0x03001500 ${xtal}; '
+EMU+='setexpr.l pll *0x03001000; setexpr pll ${pll} "&" 0xffff00ff; setexpr pll ${pll} "|" 0x4a00; mw.l 0x03001000 ${pll}; sleep 0.1; mw.l 0x03001500 ${axi}; md.l 0x03001000 1; '
+EMU+='setenv fdt_high 0xffffffffffffffff; setenv initrd_high 0xffffffffffffffff; fdt move ${fdtcontroladdr} 0x4fa00000 0x20000; fdt addr 0x4fa00000; fdt resize 4096; booti 0x44000000 0x48000000:${thea_size} 0x4fa00000; setenv fdt_high; setenv initrd_high; '
+# what was loaded from the stick has overwritten Linux's kernel, which is then loaded again
+STICK='if thea_nand wait; then setenv thea_dev; if test "${thea_taps}" = 2; then '"$FIND"
+STICK+='if test -n "${thea_dev}"; then thea_screen on; '"$KICK"'if test -n "${thea_size}"; then '"$EMU"
+STICK+='else echo No Kickstart on the stick.; fi; thea_nand load 64; fi; usb stop; fi; '
+BOOTCMD='echo SRAMCHK; md.l 0x24ff0 4; md.l 0x25000 4; md.l 0x26000 4; md.l 0x27000 4; thea_nand id; '"$POWER"
+BOOTCMD+='if thea_nand load 64; then '"$STICK"
+BOOTCMD+='setenv bootargs "console=ttyS0,115200 console=tty1 earlycon=uart8250,mmio32,0x05000000 loglevel=7 printk.devkmsg=on printk.time=1 iomem=relaxed rdinit=/init"; if thea_nand wait; then booti 0x44000000 0x4c000000:${thea_initrd_size} 0x4fa00000; fi; else thea_nand fail; fi'
+# scripts/config writes it with sed, where an & stands for what was matched unless escaped
+BOOTCMD_SED=$(printf '%s' "$BOOTCMD" | sed 's/&/\\&/g')
+# the picture shown before the Amiga starts
+python3 -I "$HERE/u-boot/splash/splash.py" "$HERE/u-boot/splash/splash.raw.xz" cmd/thea_splash_data.h
 make orangepi_3_defconfig
 $C --set-str DEFAULT_DEVICE_TREE sun50i-h6-thea1200 --set-str OF_LIST sun50i-h6-thea1200
 $C --disable SUNXI_DRAM_H6_LPDDR3 --enable SUNXI_DRAM_H6_DDR3_1333 --disable TOOLS_MKEFICAPSULE --disable EFI_CAPSULE_ON_DISK
-$C --set-val TEXT_BASE 0x4a001000 --disable ENV_IS_IN_FAT --enable ENV_IS_NOWHERE --set-str BOOTCOMMAND "$BOOTCMD" \
+$C --set-val TEXT_BASE 0x4a001000 --disable ENV_IS_IN_FAT --enable FS_EXFAT --enable VIDEO_THEA_H6 --disable VIDEO_LOGO --enable CMD_CACHE --enable ENV_IS_NOWHERE --set-str BOOTCOMMAND "$BOOTCMD_SED" \
   --set-str PREBOOT "mw.l 0x07022000 0x11717777" --set-val BOOTDELAY 1 \
   --enable DEBUG_UART --enable DEBUG_UART_NS16550 --set-val DEBUG_UART_BASE 0x05000000 --set-val DEBUG_UART_CLOCK 24000000 \
   --set-val DEBUG_UART_SHIFT 2 --enable DEBUG_UART_ANNOUNCE \
@@ -45,6 +73,12 @@ $C --enable MTD --enable MTD_RAW_NAND --enable NAND_SUNXI --set-val SYS_NAND_PAG
 make olddefconfig >/dev/null
 $C --set-val SYS_NAND_U_BOOT_OFFS 0x3c00000 --set-val SYS_NAND_U_BOOT_OFFS_REDUND 0x3e00000
 make olddefconfig >/dev/null
+for want in FS_EXFAT VIDEO_THEA_H6 CMD_CACHE CMD_GO; do
+  grep -q "^CONFIG_$want=y" .config || { echo "$want is not in this build"; exit 1; }
+done
+want=$BOOTCMD python3 -I -c 'import os
+got = [l for l in open(".config").read().split("\n") if l.startswith("CONFIG_BOOTCOMMAND=")][0].split("=", 1)[1][1:-1]
+assert got.replace("\\\"", "\"") == os.environ["want"], "the boot command in the build is not the one asked for: " + got'
 make $J
 dd if=u-boot-sunxi-with-spl.bin of="$O/u-boot.itb" bs=32768 skip=1 status=none
 cp .config "$O/u-boot.config"
@@ -64,11 +98,9 @@ cp spl/sunxi-spl.bin "$O/sunxi-spl.bin"
 [ $(stat -c %s spl/sunxi-spl.bin) -le 32768 ] || { echo "the first stage is larger than 32 KB"; exit 1; }
 cp spl/sunxi-spl.bin "$O/u-boot-fel.bin"; truncate -s 32768 "$O/u-boot-fel.bin"
 # Third pass, U-Boot for FEL only: with HDMI, so that a machine started from a PC shows its boot loader on the screen.
-# The U-Boot for the NAND, above, is built without it.
+# The U-Boot for the NAND, above, leaves the screen dark until a double tap.
 cp "$O/u-boot.config" .config
-$C --enable VIDEO_THEA_H6
 make olddefconfig >/dev/null
-grep -q '^CONFIG_VIDEO_THEA_H6=y' .config || { echo "the HDMI driver is not in this build"; exit 1; }
-make $J
+make $J KCFLAGS=-DTHEA_ALWAYS_SCREEN
 dd if=u-boot-sunxi-with-spl.bin bs=32768 skip=1 status=none >> "$O/u-boot-fel.bin"
 ls -l "$O"

@@ -59,10 +59,13 @@ static void led_init(int power)
 	led_set(PL_FLOPPY, 0);
 }
 
+static void stick_tap(void);
+
 /* two low reads in a row count as a press */
 static void led_button(void)
 {
 	led_low_reads = (readl(RPIO_DAT) & PL_BUTTON) ? 0 : led_low_reads + 1;
+	stick_tap();
 	if (led_low_reads >= 2 && !led_pressed) {
 		led_pressed = 1;
 		led_set(PL_POWER, 1);
@@ -105,10 +108,13 @@ static void led_tick(void)
 	led_set(PL_FLOPPY, disk_lit(get_timer(led_start)));
 }
 
+#include "thea_stick.h"
+
 static int led_wait(void)
 {
 	led_loading = 0;
-	if (!led_pressed && !led_reboot) {
+	stick_first();
+	if (!led_pressed && !led_reboot && !stick_waited) {
 		led_set(PL_FLOPPY, 1);
 		led_set(PL_POWER, 0);
 		printf("THEA: loaded, waiting for the power button\n");
@@ -116,10 +122,14 @@ static int led_wait(void)
 			if (ctrlc())
 				return -1;
 			led_button();
+			stick_watch();
 			mdelay(10);
 		}
 	}
 	led_set(PL_FLOPPY, 0);
+	if (!stick_waited)
+		stick_count();
+	stick_waited = 1;
 	led_set(PL_POWER, 1);
 	printf("THEA: %s\n", led_pressed ? "button pressed" : "restarting after a reboot, not waiting");
 	return 0;
