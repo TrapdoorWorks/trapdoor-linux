@@ -51,11 +51,13 @@ EMU+='setenv fdt_high 0xffffffffffffffff; setenv initrd_high 0xffffffffffffffff;
 # what was loaded from the stick has overwritten Linux's kernel, which is then loaded again
 STICK='if thea_nand wait; then setenv thea_dev; if test "${thea_taps}" = 2; then '"$FIND"
 STICK+='if test -n "${thea_dev}"; then thea_screen on; '"$KICK"'if test -n "${thea_size}"; then '"$EMU"
-STICK+='else echo No Kickstart on the stick.; fi; thea_nand load 64; fi; usb stop; fi; '
+STICK+='else echo No Kickstart on the stick.; fi; thea_nand load 64; fi; usb stop; fi; fi; '
 BOOTCMD='echo SRAMCHK; md.l 0x24ff0 4; md.l 0x25000 4; md.l 0x26000 4; md.l 0x27000 4; thea_nand id; '"$POWER"
 BOOTCMD+='if thea_nand load 64; then '"$STICK"
 BOOTCMD+='setenv bootargs "console=ttyS0,115200 console=tty1 earlycon=uart8250,mmio32,0x05000000 loglevel=7 printk.devkmsg=on printk.time=1 iomem=relaxed rdinit=/init"; if thea_nand wait; then booti 0x44000000 0x4c000000:${thea_initrd_size} 0x4fa00000; fi; else thea_nand fail; fi'
 # scripts/config writes it with sed, where an & stands for what was matched unless escaped
+# U-Boot's shell takes the same if/for syntax: a command it cannot read stops every machine at its prompt
+bash -n -c "$BOOTCMD" || { echo "the boot command does not parse"; exit 1; }
 BOOTCMD_SED=$(printf '%s' "$BOOTCMD" | sed 's/&/\\&/g')
 # the picture shown before the Amiga starts
 python3 -I "$HERE/u-boot/splash/splash.py" "$HERE/u-boot/splash/splash.raw.xz" cmd/thea_splash_data.h
