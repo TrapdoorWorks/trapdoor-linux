@@ -376,13 +376,12 @@ copy_from_stock() {
     return
   fi
   top=$S/files
-  roms=${S%/trapdoor}/THEA1200/Kickstarts      # where Trapdoor's Amiberry looks for them
 
   step "copying your Kickstart ROMs"
   n=0
   for f in /stock/usr/share/amiberry/kickstarts/*; do
     [ -f "$f" ] || continue
-    keep "$f" $roms || { fail "cannot write to the stick"; return; }
+    keep "$f" $top/Kickstarts || { fail "cannot write to the stick"; return; }
     n=$((n+1))
   done
   [ $n -gt 0 ] || { fail "no Kickstart ROMs were found"; return; }
@@ -421,7 +420,7 @@ copy_from_stock() {
     echo; echo "These could not be copied:"; cat /tmp/lost
     fail "not every file was copied. The files named as copied are good"; return
   fi
-  echo; echo "DONE. Kickstarts are in THEA1200/Kickstarts, disks and games in trapdoor/files on the stick. They are licensed to you: do not share them."
+  echo; echo "DONE. Your files are in trapdoor/files on the stick. They are licensed to you: do not share them."
 }
 copy_files() {
   copy_from_stock
