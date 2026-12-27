@@ -361,12 +361,13 @@ copy_from_stock() {
   mkdir -p /stock /sq
   mount -t ext4 -o ro /dev/thea_rootfs /stock || { fail "no stock system was found on this machine"; return; }
   top=$S/files
+  roms=${S%/trapdoor}/THEA1200/Kickstarts      # where Trapdoor's Amiberry looks for them
 
   step "copying your Kickstart ROMs"
   n=0
   for f in /stock/usr/share/amiberry/kickstarts/*; do
     [ -f "$f" ] || continue
-    keep "$f" $top/Kickstarts || { fail "cannot write to the stick"; return; }
+    keep "$f" $roms || { fail "cannot write to the stick"; return; }
     n=$((n+1))
   done
   [ $n -gt 0 ] || { fail "no Kickstart ROMs were found"; return; }
@@ -386,7 +387,7 @@ copy_from_stock() {
   done < /tmp/squashfs
   [ -s /tmp/disks ] || { fail "no disk images were copied"; return; }
   sync || { fail "cannot write to the stick"; return; }
-  echo; echo "DONE. Your files are in trapdoor/files on the stick. They are licensed to you: do not share them."
+  echo; echo "DONE. Kickstarts are in THEA1200/Kickstarts and disks in trapdoor/files on the stick. They are licensed to you: do not share them."
 }
 copy_files() {
   copy_from_stock
