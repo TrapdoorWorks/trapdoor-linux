@@ -26,6 +26,10 @@
 #define THEA_NOTE  0x0700011CUL
 #define NOTE_REBOOT 0x54484541u
 #define NOTE_OFF    0x54484F46u	/* left by a shutdown */
+#define NOTE_AMIGA  0x5448454Du	/* a restart asked for by BareMetal1200: as a reboot, and into it again */
+/* tells BareMetal1200 that this loader knows NOTE_AMIGA */
+#define THEA_CAN    0x07000118UL
+#define CAN_AMIGA   0x54484D31u
 #define FAIL_STEP_MS 150
 
 /* The pretend disk drive: milliseconds lit, dark, lit, dark, ... and then over again. Runs of short flickers (reading),
@@ -36,7 +40,7 @@ static const unsigned short disk_ms[] = {
 	 45,  35, 180,  20,  30,  70, 100,  30,  25,  25,  80, 170,
 };
 
-static int led_loading, led_pressed, led_low_reads, led_reboot;
+static int led_loading, led_pressed, led_low_reads, led_reboot, led_amiga;
 static ulong led_start;
 
 static void led_set(u32 bit, int on)
@@ -89,9 +93,11 @@ static void led_load_begin(void)
 {
 	u32 note = readl(THEA_NOTE);
 
-	led_init(note == NOTE_OFF || note == NOTE_REBOOT);
-	led_reboot = note == NOTE_REBOOT;
+	led_amiga = note == NOTE_AMIGA;
+	led_init(note == NOTE_OFF || note == NOTE_REBOOT || led_amiga);
+	led_reboot = note == NOTE_REBOOT || led_amiga;
 	writel(0, THEA_NOTE);
+	writel(CAN_AMIGA, THEA_CAN);
 	led_pressed = 0;
 	led_low_reads = 0;
 	led_loading = 1;
@@ -130,6 +136,8 @@ static int led_wait(void)
 	if (!stick_waited)
 		stick_count();
 	stick_waited = 1;
+	if (led_amiga)			/* nobody tapped: say two taps for them */
+		env_set_ulong("thea_taps", 2);
 	led_set(PL_POWER, 1);
 	printf("THEA: %s\n", led_pressed ? "button pressed" : "restarting after a reboot, not waiting");
 	return 0;

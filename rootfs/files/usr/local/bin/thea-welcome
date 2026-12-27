@@ -36,6 +36,7 @@ printf '  sudo thea-restore               put a backup back (erases first, and a
 printf '  sudo thea-update                install the update on the USB stick\n'
 printf '  sudo ...                        administer this machine (your password)\n'
 printf '  sudo reboot                     restart\n'
+printf '  sudo reboot baremetal           restart into bare metal (from the USB stick)\n'
 printf '  sudo poweroff                   shut down\n'
 printf '\n'
 printf '  After going online, Stop, Quit and the side button hang Amiberry (its bug).\n'

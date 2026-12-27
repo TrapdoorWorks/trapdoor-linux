@@ -1,4 +1,13 @@
 #!/bin/sh
-# leaves a note that the boot loader reads, so that it boots again without waiting for the power button
-/usr/bin/busybox devmem 0x0700011C 32 0x54484541
+# leaves a note that the boot loader reads, so that it boots again without waiting for the power button.
+# "reboot baremetal" leaves the other note: into bare metal (baremetal/ on the USB stick) instead of Linux
+note=0x54484541
+if [ "$1" = baremetal ]; then
+  shift
+  # the loader says at each start that it knows that note; an older one would sit and wait for the button
+  [ "$(/usr/bin/busybox devmem 0x07000118 32)" = 0x54484D31 ] || { echo "reboot: this boot loader cannot start bare metal by itself: tap the button twice instead" >&2; exit 1; }
+  [ -f /mnt/usb/baremetal/bin/Emu68.img ] || { echo "reboot: no baremetal/bin/Emu68.img on a USB stick" >&2; exit 1; }
+  note=0x5448454D
+fi
+/usr/bin/busybox devmem 0x0700011C 32 $note
 exec /usr/bin/busybox reboot "$@"
