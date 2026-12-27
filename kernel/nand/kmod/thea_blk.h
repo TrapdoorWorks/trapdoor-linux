@@ -6,7 +6,7 @@
 
 /* Scan the NAND through rd(ctx, ...) and create one read-only disk per partition. rd is always called with the
  * block layer's mutex held, so it needs no locking against block I/O (it may need its own for other callers). */
-int  thea_blk_attach(thea_read_raw_fn rd, void *ctx);
+int  thea_blk_attach(thea_read_raw_fn rd, thea_read_raw_fn rd_slow, void *ctx);
 void thea_blk_detach(void);
 
 /* The fresh layout (thea_fresh.c): our own block runs (boot area, root image) as one read-only disk, read at the real 2176-byte page size */

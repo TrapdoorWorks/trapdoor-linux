@@ -1,8 +1,8 @@
 /* thea_nand: logical (read-only) access to the THEA1200 raw NAND.
  *
- * Portable C, no OS dependencies: the caller supplies a raw page reader (2112 bytes = 2048 data + 64 spare,
+ * Portable C, no OS dependencies: the caller supplies a raw page reader (2176 bytes = 2048 data + 128 spare,
  * exactly what thea-nfc reads with the controller's ECC and randomizer off) and gets back
- *   - the descrambled, BCH-corrected pages        (thea_page_decode)
+ *   - the descrambled, BCH-corrected pages        (thea_page_decode / thea_page_decode176)
  *   - the flash translation layer's logical map   (thea_ftl_open)
  *   - the logical image, 4 KB at a time           (thea_ftl_read_unit / thea_ftl_read)
  * Everything here is a port of the offline analysis in ../tools (see ../README.md and ../ecc-notes.md);
@@ -35,7 +35,7 @@
 #define THEA_PAGE_BAD_ECC  (-1)      /* more than 32 bit errors in the covered part of the page */
 
 /* Raw page reader. phys_page = block * 64 + page. Returns 0 on success, nonzero on I/O error. */
-typedef int (*thea_read_raw_fn)(void *ctx, uint32_t phys_page, uint8_t raw[THEA_RAW_SIZE]);
+typedef int (*thea_read_raw_fn)(void *ctx, uint32_t phys_page, uint8_t raw[THEA_RAW176]);
 
 /* Build the scrambler and BCH tables. Call once, before anything else. */
 void thea_nand_init(void);
@@ -68,8 +68,12 @@ struct thea_stats {
 	uint64_t pages_read;
 	uint64_t bits_corrected;
 	uint64_t pages_bad_ecc;
+	uint64_t pages_retried;          /* pages that failed to decode at the normal clock but decoded after a slower re-read */
 	uint32_t pairs_used;             /* even/odd block pairs that carry data */
-	uint32_t pairs_skipped_bad;      /* pairs ignored because page 0 of either block failed its ECC (factory bad blocks, boot0) */
+	uint32_t pairs_skipped_bad;      /* pairs left out as expected: boot0 and the boot package, and blocks marked bad */
+	uint32_t pairs_rescued;          /* pairs whose page 0 was unreadable, identified by another page of the block */
+	uint32_t pairs_unreadable;       /* unmarked pairs where no page would say what the pair holds: data may be missing, or come
+	                                  * from an OLDER copy. Like scan_lost_pages, anything above 0 deserves a loud warning. */
 	uint32_t scan_lost_pages;        /* pages whose tag could not be read at mount (ECC failure in a data block): their unit may
 	                                  * be served from an OLDER copy. Anything above 0 deserves a loud warning. */
 	uint32_t units_mapped;
@@ -79,6 +83,7 @@ struct thea_stats {
 
 struct thea_ftl {
 	thea_read_raw_fn read_raw;
+	thea_read_raw_fn read_raw_slow;  /* optional: re-read a page more slowly for a read-retry; NULL disables it */
 	void *ctx;
 	uint32_t *loc;                   /* per logical unit: (even block << 6) | page, or 0xFFFFFFFF if unmapped */
 	uint16_t *seq;                   /* per logical unit: sequence number of the winning copy */
@@ -87,6 +92,7 @@ struct thea_ftl {
 	unsigned nparts;                 /* partition table entries (0 if no valid copy of the MBR was found) */
 	struct thea_part part[THEA_MAX_PARTS];
 	uint16_t skipped[THEA_MAX_SKIPPED];   /* first even blocks of the pairs counted in pairs_skipped_bad */
+	uint16_t unreadable;             /* even block of the first pair counted in pairs_unreadable */
 	uint8_t *scratch;                /* working buffers (kept off the stack so this also fits kernel stacks) */
 	uint8_t *raw, *pl, *pl2, *unitbuf;
 	int strict;                      /* nonzero: reading a page with an uncorrectable ECC error fails (default 1) */
@@ -94,8 +100,10 @@ struct thea_ftl {
 
 /* Not thread safe: the context owns its scratch buffers, so serialize all calls on one thea_ftl (the kernel driver holds a mutex). */
 /* Scan the chip, build the logical map and read the partition table (f->nparts is 0 if no copy of the MBR passes its
- * magic and CRC check; the map is still usable then, up to THEA_MAX_UNITS). Returns 0, or a negative errno-style value. */
-int  thea_ftl_open(struct thea_ftl *f, thea_read_raw_fn rd, void *ctx, enum thea_scan_mode mode);
+ * magic and CRC check; the map is still usable then, up to THEA_MAX_UNITS). rd_slow re-reads a page that will not decode,
+ * in the scan as well as later; NULL for none. Returns 0, or a negative errno-style value: check pairs_unreadable and
+ * scan_lost_pages too. */
+int  thea_ftl_open(struct thea_ftl *f, thea_read_raw_fn rd, thea_read_raw_fn rd_slow, void *ctx, enum thea_scan_mode mode);
 void thea_ftl_close(struct thea_ftl *f);
 
 /* Read logical unit n (4096 bytes). Unmapped units read as 0xFF. Returns 0 or a negative errno-style value. */

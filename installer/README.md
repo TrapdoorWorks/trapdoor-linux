@@ -72,7 +72,7 @@ need FEL.
 ## Your Kickstarts and disks
 
 On a machine with the stock system, "Copy my Kickstarts and disks" copies the Kickstarts to
-`THEA1200/Kickstarts` on the stick, where Amiberry looks for them, and the disks to `trapdoor/files`. The NAND is
+`THEA1200/Kickstarts` on the stick, where Amiberry looks for them, and the disks and built-in games to `trapdoor/files`. The NAND is
 not written. They are licensed to their owner and not for sharing.
 
 ## Bad blocks

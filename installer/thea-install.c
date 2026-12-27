@@ -55,9 +55,12 @@
 #define VOTES      5                             /* reads that decide a page with no usable error correction */
 #define WEAK       4                             /* bits a restored page may differ by: well within what the stock system corrects */
 
+#define RETRY_CLK_HZ 9375000ul                   /* the driver's slower read clock: a read-retry for marginal pages */
+
 static uint8_t bad[BLOCKS];
 static const char *bad_file, *chip;
-static int rfd = -1, wfd = -1;
+static int rfd = -1, wfd = -1, cfd = -1;          /* cfd: the driver's read_clk_hz control (not when --chip) */
+static unsigned long normal_clk;                  /* the read clock on entry, restored after a slow re-read */
 
 static void die(const char *what) { fprintf(stderr, "FAIL: %s\n", what); exit(1); }
 
@@ -117,6 +120,23 @@ static void open_chip(void)
 	rfd = open(chip ? chip : "/sys/kernel/debug/thea_nand/raw176", O_RDONLY);
 	wfd = open(chip ? chip : "/sys/kernel/debug/thea_nand/update176", O_WRONLY);
 	if (rfd < 0 || wfd < 0) die("cannot open the NAND (debugfs mounted? driver loaded?)");
+	if (!chip) {                                   /* the real chip: remember the read clock so we can restore it */
+		char buf[24];
+		cfd = open("/sys/kernel/debug/thea_nand/read_clk_hz", O_RDWR);
+		if (cfd >= 0 && pread(cfd, buf, sizeof buf - 1, 0) > 0) normal_clk = strtoul(buf, NULL, 0);
+	}
+}
+
+/* ask the driver to read at this clock (0 restores the clock we started with); harmless no-op on a --chip file */
+static void set_read_clk(unsigned long hz)
+{
+	char buf[24];
+	int len;
+	if (cfd < 0) return;
+	if (!hz) hz = normal_clk;
+	if (!hz) return;
+	len = snprintf(buf, sizeof buf, "%lu", hz);
+	if (pwrite(cfd, buf, len, 0) != len) fprintf(stderr, "note: could not change the read clock to %lu Hz\n", hz);
 }
 
 static int read_page(unsigned b, unsigned p, uint8_t *out)
@@ -511,13 +531,13 @@ static void restore(FILE *f)
 
 /* ---------------------------------------------------------------- backup */
 
-struct tally { unsigned long clean, fixed, bits, blank, unchecked, unsteady; };
+struct tally { unsigned long clean, fixed, bits, blank, unchecked, unsteady, retried; };
 
 /* One page as it should be written back. A page that passes its error correction is saved as it is, or rebuilt clean if
  * bits had flipped. Anything else (boot0 and a few other areas use another format) is decided by repeated reads. */
 static void backup_page(unsigned b, unsigned p, uint8_t *out, struct tally *t, FILE *list)
 {
-	static uint8_t got[VOTES][THEA_RAW176], plain[THEA_RAW176];
+	static uint8_t got[VOTES][THEA_RAW176], plain[THEA_RAW176], slow[THEA_RAW176];
 	int reads = 0;
 	for (int r = 0; r < READS && reads < VOTES; r++) {
 		if (read_page(b, p, got[reads])) continue;
@@ -526,6 +546,20 @@ static void backup_page(unsigned b, unsigned p, uint8_t *out, struct tally *t, F
 		if (n == 0) { memcpy(out, got[reads], THEA_RAW176); t->clean++; return; }
 		if (n > 0) { thea_page_encode176(plain, plain + THEA_DATA_SIZE, p, out); t->fixed++; t->bits += n; return; }
 		reads++;
+	}
+	/* The page read but would not decode. It may be a marginal ECC page; the stock firmware recovers such a page by
+	 * reading it again more slowly (a read-retry). Try that at the driver's slower clock before the vote below, which
+	 * is really for the non-ECC areas (boot0). A boot0 page still will not decode here, so it falls through unchanged. */
+	if (cfd >= 0) {
+		set_read_clk(RETRY_CLK_HZ);
+		for (int r = 0; r < READS; r++) {
+			if (read_page(b, p, slow)) continue;
+			int n = thea_page_decode176(slow, p, plain);
+			if (n == THEA_PAGE_ERASED) { memset(out, 0xff, THEA_RAW176); t->blank++; t->retried++; set_read_clk(0); return; }
+			if (n == 0) { memcpy(out, slow, THEA_RAW176); t->clean++; t->retried++; set_read_clk(0); return; }
+			if (n > 0) { thea_page_encode176(plain, plain + THEA_DATA_SIZE, p, out); t->fixed++; t->bits += n; t->retried++; set_read_clk(0); return; }
+		}
+		set_read_clk(0);
 	}
 	if (reads < VOTES) { printf("block %u page %u cannot be read\n", b, p); die("the backup is not complete"); }
 	int unsteady = 0;
@@ -599,6 +633,30 @@ static void backup(const char *file)
 		fprintf(d, "%lu pages good as read\n%lu pages repaired by error correction (%lu bits): normal for NAND\n%lu blank pages\n", t.clean, t.fixed, t.bits, t.blank);
 		fprintf(d, "%lu pages in a format without error correction this tool reads, saved as %u reads agreed (%lu unsteady)\n", t.unchecked, VOTES, t.unsteady);
 		fprintf(d, "%u bad blocks left out\n", skipped);
+		if (t.retried) { fprintf(d, "%lu pages recovered by reading slower (read-retry)\n", t.retried);
+				 printf("%lu pages recovered by reading slower (read-retry)\n", t.retried); }
+		if (!chip) {                             /* which flash chip this machine has: the driver read its ID */
+			FILE *idf = fopen("/sys/kernel/debug/thea_nand/id", "r");
+			unsigned v[8] = {0};
+			if (idf && fscanf(idf, "%x %x %x %x %x %x %x %x", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6], &v[7]) >= 1) {
+				const char *mk = v[0] == 0x98 ? "Toshiba" : v[0] == 0xec ? "Samsung" : v[0] == 0xad ? "SK Hynix" :
+						 v[0] == 0x2c ? "Micron" : v[0] == 0x45 ? "SanDisk" : v[0] == 0x89 ? "Intel" :
+						 v[0] == 0x92 ? "ESMT" : v[0] == 0x01 ? "Spansion/AMD" : "unknown maker";
+				fprintf(d, "NAND chip id: %02x %02x %02x %02x %02x %02x %02x %02x (%s)\n",
+					v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], mk);
+				/* also to stdout, so it reaches the serial port and install.log live during a backup */
+				printf("NAND chip: %02x %02x %02x %02x %02x %02x %02x %02x (%s)\n",
+				       v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], mk);
+			}
+			if (idf) fclose(idf);
+			/* and the page/block geometry the driver detected (ONFI or built-in): what a different chip reports */
+			FILE *gf = fopen("/sys/kernel/debug/thea_nand/geometry", "r");
+			if (gf) {
+				char line[80];
+				while (fgets(line, sizeof line, gf)) fprintf(d, "NAND %s", line);
+				fclose(gf);
+			}
+		}
 		fclose(d);
 	}
 	printf("Your backup is complete and checked.\n");
@@ -729,6 +787,33 @@ static void squashfs_list(const char *file)
 	}
 }
 
+/* where the gzip streams packed inside a larger file begin, and the name each carries (the gzip FNAME field):
+ * one "offset name" line per stream. The name is plain text in the header, so nothing is decompressed here; the
+ * caller carves each with  tail -c +(offset+1) file | gunzip. In resources.bod these are the built-in games (.uss). */
+static void gzips_list(const char *file)
+{
+	int fd = open(file, O_RDONLY);
+	struct stat st;
+	if (fd < 0 || fstat(fd, &st) || (size_t)st.st_size < 12) die("cannot read the file");
+	size_t len = st.st_size;
+	const unsigned char *d = mmap(NULL, len, PROT_READ, MAP_PRIVATE, fd, 0);
+	if (d == MAP_FAILED) die("cannot read the file");
+	for (size_t i = 0; i + 12 <= len; i++) {
+		if (d[i] != 0x1f || d[i + 1] != 0x8b || d[i + 2] != 8) continue;   /* gzip magic + deflate method */
+		unsigned flg = d[i + 3];
+		if (flg & 0xe0 || !(flg & 0x08)) continue;      /* reserved bits set, or no FNAME: not one of ours */
+		size_t o = i + 10;
+		if (flg & 0x04) { if (o + 2 > len) continue; o += 2 + (d[o] | d[o + 1] << 8); }   /* skip FEXTRA */
+		size_t s = o;
+		int ok = o < len;
+		while (o < len && d[o]) {                        /* FNAME: printable, no path separator, NUL-terminated */
+			if (d[o] < 0x20 || d[o] >= 0x7f || d[o] == '/') { ok = 0; break; }
+			o++;
+		}
+		if (ok && o < len && o > s && o - s <= 120) printf("%zu %.*s\n", i, (int)(o - s), d + s);
+	}
+}
+
 /* ---------------------------------------------------------------- an update beside the system that is there */
 static unsigned long long copied, shared;
 static unsigned files, done;          /* for the percentage: the progress screen reads these lines */
@@ -836,6 +921,7 @@ int main(int argc, char **argv)
 	setvbuf(stdout, NULL, _IOLBF, 0);
 
 	if (!strcmp(cmd, "squashfs") && n == 2) { squashfs_list(argv[i + 1]); return 0; }
+	if (!strcmp(cmd, "gzips") && n == 2) { gzips_list(argv[i + 1]); return 0; }
 	if (!strcmp(cmd, "image") && n == 6) { thea_nand_init(); image(argv[i + 1], argv[i + 2], argv[i + 3], argv[i + 4], argv[i + 5]); return 0; }
 	if (!strcmp(cmd, "merge") && n == 4) {
 		count_files(argv[i + 1]);

@@ -353,13 +353,28 @@ keep() {   # <file> <folder>: never over a file that is there, which may hold sa
   if [ -f "$t" ]; then echo "${1##*/} is already on the stick: left as it is"; return 0; fi
   cp "$1" "$t.part" && mv "$t.part" "$t" && echo "copied ${1##*/}"
 }
+# gunzip checks the stream's own checksum and length: only a file that passes gets its name. A second try reads the NAND
+# again, not the page cache.
+unpack() {   # <offset in resources.bod> <file>
+  for try in 1 2; do
+    tail -c +$(($1+1)) "$R" 2>/dev/null | gunzip > "$2.part" 2>/dev/null && [ -s "$2.part" ] && mv "$2.part" "$2" && return 0
+    rm -f "$2.part"
+    echo 3 > /proc/sys/vm/drop_caches
+  done
+  return 1
+}
 copy_from_stock() {
   step "opening your stock system"
   rmmod thea_nand_blk 2>/dev/null
   modprobe thea_nand_blk dma=1 clk_hz=37500000 || { fail "the NAND driver did not start"; return; }
   modprobe squashfs 2>/dev/null
   mkdir -p /stock /sq
-  mount -t ext4 -o ro /dev/thea_rootfs /stock || { fail "no stock system was found on this machine"; return; }
+  if ! mount -t ext4 -o ro /dev/thea_rootfs /stock; then
+    # the driver refuses a chip it cannot read all of, rather than serve old data: say so, not "no stock system"
+    why=$(dmesg | grep -i 'nand.*refusing' | tail -n 1)
+    if [ -n "$why" ]; then fail "the NAND cannot be read safely, so nothing was copied: ${why#*] }"; else fail "no stock system was found on this machine"; fi
+    return
+  fi
   top=$S/files
   roms=${S%/trapdoor}/THEA1200/Kickstarts      # where Trapdoor's Amiberry looks for them
 
@@ -375,23 +390,44 @@ copy_from_stock() {
   step "copying your disk images"
   R=/stock/usr/share/manhattan/resources.bod
   thea-install squashfs $R > /tmp/squashfs || { fail "cannot read resources.bod"; return; }
-  : > /tmp/disks
+  : > /tmp/disks; : > /tmp/lost
   while read -r off len; do
     # a loop device set up by hand: the same few steps with BusyBox on the machine as on any Linux
     L=$(losetup -f) && losetup -r -o $off $L $R 2>/dev/null && mount -t squashfs -o ro $L /sq ||
-      { echo "note: a part of resources.bod at $off would not open"; losetup -d $L 2>/dev/null; continue; }
-    find /sq -name '*.vhd' -o -name '*.uae' | while read -r f; do
-      keep "$f" $top/Disks && echo "$f" >> /tmp/disks
+      { echo "note: a part of resources.bod at $off would not open"; echo "part of resources.bod at $off" >> /tmp/lost; losetup -d $L 2>/dev/null; continue; }
+    # every kind of disk image the launcher uses, not just .vhd/.uae: .hdf hardfiles and CD32 .cue/.bin too (case-insensitive: some are .HDF)
+    find /sq \( -iname '*.vhd' -o -iname '*.uae' -o -iname '*.hdf' -o -iname '*.iso' -o -iname '*.cue' -o -iname '*.bin' -o -iname '*.adf' -o -iname '*.img' \) | while read -r f; do
+      if keep "$f" $top/Disks; then echo "$f" >> /tmp/disks; else echo "${f##*/}" >> /tmp/lost; fi
     done
     umount /sq; losetup -d $L 2>/dev/null
   done < /tmp/squashfs
   [ -s /tmp/disks ] || { fail "no disk images were copied"; return; }
+
+  # the built-in games are gzip streams inside resources.bod (amiberry save states, .uss), each carrying its own name.
+  # List their offsets and names, then carve each with tail+gunzip: no decompression is needed to find them.
+  step "copying your built-in games"
+  mkdir -p $top/Games
+  : > /tmp/games
+  thea-install gzips $R | while read -r off name; do
+    case "$name" in *.uss) ;; *) continue ;; esac   # only the save states, never a stray match in the data
+    if [ -f "$top/Games/$name" ]; then echo "$name is already on the stick: left as it is"; echo "$name" >> /tmp/games; continue; fi
+    if unpack $off "$top/Games/$name"; then echo "copied $name"; echo "$name" >> /tmp/games
+    else echo "could not unpack $name: it is left out"; echo "$name" >> /tmp/lost; fi
+  done
+  [ -s /tmp/games ] || echo "note: no built-in games were found (an older stock version may not carry them)"
+
   sync || { fail "cannot write to the stick"; return; }
-  echo; echo "DONE. Kickstarts are in THEA1200/Kickstarts and disks in trapdoor/files on the stick. They are licensed to you: do not share them."
+  if [ -s /tmp/lost ]; then
+    echo; echo "These could not be copied:"; cat /tmp/lost
+    fail "not every file was copied. The files named as copied are good"; return
+  fi
+  echo; echo "DONE. Kickstarts are in THEA1200/Kickstarts, disks and games in trapdoor/files on the stick. They are licensed to you: do not share them."
 }
 copy_files() {
   copy_from_stock
   umount /sq 2>/dev/null; umount /stock 2>/dev/null; rmmod thea_nand_blk 2>/dev/null
+  # what the reading took, for the log: the driver says it when it is unloaded, below the console's level
+  dmesg | grep 'thea_nand_blk: .* pages read' | tail -n 1 | sed 's/.*thea_nand_blk: /NAND: /'
 }
 
 update_files() {
