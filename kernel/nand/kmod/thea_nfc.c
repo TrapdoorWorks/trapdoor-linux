@@ -65,6 +65,10 @@ static ulong clk_hz = 37500000;
 module_param(clk_hz, ulong, 0444);
 MODULE_PARM_DESC(clk_hz, "NAND module clock; 37500000 matches the userspace tool (0x81000107), 9375000 is the slower setting");
 
+static bool allow_unknown_nand;
+module_param(allow_unknown_nand, bool, 0444);
+MODULE_PARM_DESC(allow_unknown_nand, "continue even if the NAND ID is not the known 98 dc 91 15 76 (for machines built with a different flash chip); the ID is always logged and recorded");
+
 #if IS_ENABLED(CONFIG_MTD)
 static bool mtd;
 module_param(mtd, bool, 0444);
@@ -105,10 +109,6 @@ MODULE_PARM_DESC(bad, "more bad blocks: never erased or written");
 static uint retest;
 module_param(retest, uint, 0600);
 MODULE_PARM_DESC(retest, "one of the known bad blocks that may be erased and programmed while a person tests it (0: none)");
-
-static bool allow_unknown_nand;
-module_param(allow_unknown_nand, bool, 0444);
-MODULE_PARM_DESC(allow_unknown_nand, "continue even if the NAND ID is not the known 98 dc 91 15 76 (for machines built with a different flash chip); the ID is always logged and recorded");
 #endif
 
 /* The controller's own DMA (H6/H616 "MDMA", register names as in mainline sunxi_nand.c). One descriptor per transfer. */

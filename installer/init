@@ -369,7 +369,12 @@ copy_from_stock() {
   modprobe thea_nand_blk dma=1 clk_hz=37500000 || { fail "the NAND driver did not start"; return; }
   modprobe squashfs 2>/dev/null
   mkdir -p /stock /sq
-  mount -t ext4 -o ro /dev/thea_rootfs /stock || { fail "no stock system was found on this machine"; return; }
+  if ! mount -t ext4 -o ro /dev/thea_rootfs /stock; then
+    # the driver refuses a chip it cannot read all of, rather than serve old data: say so, not "no stock system"
+    why=$(dmesg | grep -i 'nand.*refusing' | tail -n 1)
+    if [ -n "$why" ]; then fail "the NAND cannot be read safely, so nothing was copied: ${why#*] }"; else fail "no stock system was found on this machine"; fi
+    return
+  fi
   top=${S%/trapdoor}/THEA1200
 
   step "copying your Kickstart ROMs"

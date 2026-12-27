@@ -6,8 +6,8 @@
  * backend, a mutex-serialized blk-mq queue, and one gendisk per partition (the kernel cannot parse the sunxi MBR itself).
  *
  * Backends:
- *   raw_dev=<path>   test backend: a file or block device holding the raw 2112-byte pages (e.g. the dump c00..c15 joined),
- *                    used under QEMU to test everything but the controller
+ *   raw_dev=<path>   test backend: a file or block device holding the whole 2176-byte pages, as a backup has them
+ *                    (2112-byte dumps will not do), used under QEMU to test everything but the controller
  *   (default)        the H6 NDFC controller, a platform driver bound to "retrogames,thea1200-nand" (thea_nfc.c)
  */
 #include <linux/module.h>
@@ -24,7 +24,7 @@
 
 static char *raw_dev;
 module_param(raw_dev, charp, 0444);
-MODULE_PARM_DESC(raw_dev, "test backend: file or block device with the raw NAND pages (2112 bytes each)");
+MODULE_PARM_DESC(raw_dev, "test backend: file or block device with the raw NAND pages (2176 bytes each)");
 static bool force;
 module_param(force, bool, 0444);
 MODULE_PARM_DESC(force, "attach even if some page tags or whole block pairs were unreadable at mount (stale data possible)");
