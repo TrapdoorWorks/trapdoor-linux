@@ -14,7 +14,7 @@ First audience: people comfortable opening the case.
 - [ ] no other people's artwork or names in any image we ship (the pictures show a Commodore badge and A1200 lettering)
 - [ ] source for every GPL part we ship as a binary
 - [x] no SSH keys or passwords built in
-- [ ] root SSH off (it takes keys only, and only those the owner supplies)
+- [x] root SSH off: the server refuses root, and takes only keys the owner supplies
 - [ ] install guide with photos of how to reach USB boot mode
 - [ ] tried by someone other than us
 - [x] random numbers come from the hardware on every machine: no fixed seed in the build, and the SoC's generator is in use on a system started from the NAND

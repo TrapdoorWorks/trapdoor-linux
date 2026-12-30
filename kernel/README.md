@@ -19,4 +19,5 @@ Comments in the driver that point to `docs/nand/...` refer to research notes tha
 
 ## NAND read clock
 
-Read errors seen when hot came from reading at 75 MHz. Everything here reads at 37.5 MHz, which passed a hot test.
+Read errors seen when hot came from reading at 75 MHz. The installed system reads at 60 MHz, what stock's driver uses
+for this chip (`boot/ramdisk/init`); the installer reads at 37.5 MHz, which is also the driver's default.
