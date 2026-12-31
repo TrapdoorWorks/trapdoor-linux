@@ -45,6 +45,13 @@ saved as repeated reads agreed, and listed in `backup-<id>.raw.unchecked`. The c
 On the machine it was tried on, a restored stock system gave 94 repaired pages and 1,536 unchecked ones (boot0 and two
 areas the stock system keeps for itself), with the same partition contents as the image that had been restored.
 
+## Another machine's backup
+
+A backup from another THEA1200 can be restored too: put its `.raw` and `.raw.sha256` in the `trapdoor` folder, under the
+names they have, and choose "Restore a backup", then "From another machine". They are listed by the end of that machine's
+serial number, and the question before erasing says that the backup is from another machine. Move them only between
+machines of your own.
+
 ## Restoring a whole-chip image
 
 If you have a full-page image of your machine (4096 blocks of 64 pages of 2176 bytes), put it in the `trapdoor` folder

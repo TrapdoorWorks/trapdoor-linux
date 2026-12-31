@@ -167,22 +167,62 @@ backup_only() {
   echo 1 > /sys/class/leds/thea1200:green:hdd/brightness 2>/dev/null
 }
 
-# Which backup to put back: sets IMG, or fails when the owner goes back. The five newest, and stock.raw if there is one.
-choose_backup() {
-  list=$( backups | head -n 5; [ -f $S/stock.raw ] && echo stock.raw )
+# Backups that other machines made: the same names with another serial number. Newest first.
+others() {
+  b=$(backup_base)
+  (cd $S && ls -t backup-*.raw 2>/dev/null) | grep -E '^backup-[0-9a-f]{32}(-.*)?\.raw$' | grep -v "^$b[.-]"
+}
+# "..1d6b40-2, stock 1.0.0": the end of that machine's serial number, the backup's number or name, its label
+other_name() {
+  s=${1#backup-}; s=${s%.raw}
+  id=$(echo "$s" | cut -c1-32); t=$(echo "$s" | cut -c33- | cut -c1-9)
+  l=$(cat "$S/$1.label" 2>/dev/null)
+  echo "..$(echo $id | cut -c27-)$t${l:+, $l}"
+}
+
+# The part of choose_backup for another machine's. Sets IMG, or fails when the owner goes back.
+choose_other() {
+  list=$(others | head -n 6)
   set --
-  i=0
   while read -r f; do
-    [ -n "$f" ] || continue
-    if [ "$f" = stock.raw ]; then set -- "$@" "The image stock.raw"; else set -- "$@" "$(name_of "$f")"; fi
+    [ -n "$f" ] && set -- "$@" "$(other_name "$f")"
   done <<LIST
 $list
 LIST
   set -- "$@" "Go back"
-  thea-menu --out /dev/tty1 --scene /scene.raw "Which one should be put back?" "$@"
+  thea-menu --out /dev/tty1 --scene /scene.raw "Which machine's backup?" "$@"
   i=$?
   [ $i -ge 1 ] && [ $i -lt $# ] || return 1
   IMG=$(echo "$list" | sed -n ${i}p)
+}
+
+# Which backup to put back: sets IMG, or fails when the owner goes back. This machine's newest, stock.raw if there is one,
+# and a way to other machines' backups. The screen has room for seven lines.
+choose_backup() {
+  while :; do
+    stock=; [ -f $S/stock.raw ] && stock=stock.raw
+    more=; [ -n "$(others)" ] && more="From another machine"
+    most=5; [ -n "$stock" ] && [ -n "$more" ] && most=4
+    list=$( backups | head -n $most; echo $stock )
+    set --
+    while read -r f; do
+      [ -n "$f" ] || continue
+      if [ "$f" = stock.raw ]; then set -- "$@" "The image stock.raw"; else set -- "$@" "$(name_of "$f")"; fi
+    done <<LIST
+$list
+LIST
+    n=$#
+    [ -z "$more" ] || set -- "$@" "$more"
+    set -- "$@" "Go back"
+    thea-menu --out /dev/tty1 --scene /scene.raw "Which one should be put back?" "$@"
+    i=$?
+    if [ $i -ge 1 ] && [ $i -le $n ]; then
+      IMG=$(echo "$list" | sed -n ${i}p)
+      return 0
+    fi
+    [ -n "$more" ] && [ $i -eq $((n + 1)) ] || return 1
+    choose_other && return 0
+  done
 }
 
 # $IMG: the backup chosen in the menu, or stock.raw (put there from the PC)
@@ -196,7 +236,9 @@ restore() {
   find_bad || return
   thea-install --bad $B fits "$S/$img" || { fail "the image"; return; }
   took
-  confirm "The image is whole and fits this machine. Erase the NAND and restore it?" || { echo "DONE. Nothing was erased."; return 0; }
+  ask="The image is whole and fits this machine. Erase the NAND and restore it?"
+  others | grep -qxF "$img" && ask="This backup is from ANOTHER machine. Erase this one and restore it?"
+  confirm "$ask" || { echo "DONE. Nothing was erased."; return 0; }
   step "erasing"
   thea-install --bad $B wipe || { fail "erase"; return; }
   step "writing your machine back"
@@ -485,7 +527,7 @@ else
   while :; do
     # only what the stick can do is offered
     set -- "Back up this machine"
-    [ -n "$(backups)" ] || [ -f $S/stock.raw ] && set -- "$@" "Restore a backup"
+    [ -n "$(backups)$(others)" ] || [ -f $S/stock.raw ] && set -- "$@" "Restore a backup"
     for f in $S/trapdoor-*.update; do
       [ -f "$f" ] && { f=${f##*/trapdoor-}; set -- "$@" "Update Linux ${f%.update}"; }
     done

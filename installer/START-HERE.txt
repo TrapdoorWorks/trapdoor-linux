@@ -37,6 +37,8 @@ IF YOU PLAN ON RESTORING
   backup to it, about ten minutes.
   1. Start the installer, choose "Restore a backup" and pick one. Backups are numbered and never written over.
      It checks the file and that it fits before anything is erased.
+     A backup of another THEA1200 of yours works too: put its .raw and .raw.sha256 in the same folder, unrenamed,
+     and choose "From another machine".
   2. To erase, hold the button on "Yes" for three seconds. Do not unplug until it says DONE.
   3. Remove the stick, unplug, plug in, wait for the floppy light to stay on, then press the power button.
 
