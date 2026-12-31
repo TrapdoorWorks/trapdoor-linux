@@ -57,13 +57,6 @@ cd "$H" || exit 1
 # the console font now, before anything is drawn: changing it later would reshape what is on the screen
 /usr/local/bin/bigfont /usr/local/share/consolefonts/ter16x32.psf /dev/tty1 2>/dev/null
 
-# is there a newer release? One quick try if the network is up, else it keeps trying behind the screen
-if [ -n "$(ip -4 -o addr show eth0 2>/dev/null)" ]; then
-  as_user /usr/local/bin/thea-updatecheck --fetch once </dev/null >/dev/null 2>&1
-else
-  as_user /usr/local/bin/thea-updatecheck --fetch </dev/null >/dev/null 2>&1 &
-fi
-
 # only on the first pass after a start: leaving the shell brings this script round again, and must give a shell
 choice=
 if [ ! -e /run/thea-amiga-ran ]; then

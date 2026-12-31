@@ -1,0 +1,105 @@
+#!/bin/busybox sh
+# Startup ramdisk of the trapdoor app (docs/app.md): find the stick trapdoor started this from, put the system together from the
+# files in the app's folder and switch to it. The NAND is not touched: its driver is not even in here.
+/bin/busybox --install -s /bin
+export PATH=/bin
+mount -t proc proc /proc; mount -t sysfs sysfs /sys; mount -t devtmpfs devtmpfs /dev
+say() { echo "[thea-init] $*" > /dev/kmsg; }
+load() { for m in "$@"; do modprobe $m 2>/dev/null || say "module $m failed"; done; }
+# front lights (needs iomem=relaxed): power, then + floppy (the stick is there), then + hard drive (the system is there)
+mark() { devmem 0x07022000 32 0x11717777; devmem 0x07022010 32 $1; } >/dev/null 2>&1
+mark 0x10
+say "trapdoor app, kernel $(uname -r)"
+# the clock starts at 1970 and only the network time server corrects it: start no earlier than the day this was built
+[ "$(date +%s)" -lt @@BUILT@@ ] && date -s @@@BUILT@@ >/dev/null
+modprobe leds_gpio 2>/dev/null
+mkdir -p /stick /ro /rw /newroot
+loud=$(cut -f1 /proc/sys/kernel/printk)
+
+# The order matters: the stick first, then the picture, and the USB 3 controller last. With that controller started earlier
+# its hub, which has the keyboard, did not come up (connect-debounce failed). The hub driver's messages are part of the
+# recipe that worked; they go to dmesg only.
+picture() { [ -n "$did_picture" ] || load display_connector sun8i_tcon_top sun8i_mixer sun4i_tcon sun8i_drm_hdmi sun4i_drm; did_picture=1; }
+sockets() {
+  [ -n "$did_sockets" ] && return; did_sockets=1
+  mount -t debugfs debugfs /sys/kernel/debug && echo 'file hub.c +p' > /sys/kernel/debug/dynamic_debug/control
+  load phy_sun50i_usb3 sunxi musb_hdrc xhci_plat_hcd dwc3 usbhid hid_generic
+}
+
+# <image> <folder> <type>. Not "mount -o loop": BusyBox holds the loop device open for writing while it mounts, and this kernel
+# (no BLK_DEV_WRITE_MOUNTED) then says it is busy. So app/leave detaches them itself.
+image() { l=$(losetup -f) && losetup $l "$1" && mount -t $3 -o noatime $l $2; }
+
+fail() {   # <what went wrong>: say it, leave the stick clean, and give a shell
+  say "FAILED: $*"
+  picture; sockets
+  [ -n "$app" ] && dmesg > "$app/boot.log"
+  umount /newroot/home /newroot /rw /ro 2>/dev/null
+  for l in /dev/loop[0-9]*; do losetup -d $l 2>/dev/null; done
+  n=0; while grep -q ' /stick ' /proc/mounts && [ $n -lt 10 ]; do umount /stick 2>/dev/null || sleep 0.5; n=$((n+1)); done
+  chvt 1; echo 4 > /proc/sys/kernel/printk
+  printf '#!/bin/sh\nsync; devmem 0x0700011C 32 0x54484541; reboot -f\n' > /bin/leave; chmod +x /bin/leave
+  printf '\033[2J\033[H\nLinux could not start:\n\n  %s\n\nType  leave  to go back to trapdoor.\n\n' "$*" > /dev/tty1
+  ( while :; do setsid sh -c 'exec </dev/ttyS0 >/dev/ttyS0 2>&1; exec sh'; sleep 1; done ) &
+  while :; do setsid sh -c 'exec </dev/tty1 >/dev/tty1 2>&1; exec sh'; sleep 1; done
+}
+
+# 1. the stick: the disk that has the folder trapdoor named
+folder=$(tr -d '\0' < /proc/device-tree/chosen/trapdoor,app-folder 2>/dev/null)
+load phy_sun4i_usb ehci_platform ohci_platform usb_storage uas sd_mod vfat exfat squashfs overlay
+case "$folder" in ''|/*|*..*) fail "trapdoor did not say which folder this was started from" ;; esac
+# FAT and exFAT take the files' owner only when mounted: the ordinary user, who is the first one made (1000)
+o=rw,noatime,uid=1000,gid=1000
+app=; n=0
+while [ -z "$app" ] && [ $n -lt 120 ]; do
+  for d in /dev/sd[a-z] /dev/sd[a-z][0-9]; do
+    [ -b $d ] || continue
+    mount -t vfat -o $o,iocharset=ascii $d /stick 2>/dev/null || mount -t exfat -o $o $d /stick 2>/dev/null || continue
+    [ -f "/stick/$folder/root.squashfs" ] && { app="/stick/$folder"; say "stick: $d"; break; }
+    umount /stick
+  done
+  [ -n "$app" ] && break
+  n=$((n+1)); [ $n -eq 24 ] && sockets          # 6 s: perhaps it is in a socket of the USB 3 controller
+  sleep 0.25
+done
+[ -n "$app" ] || fail "no USB stick with $folder/root.squashfs"
+mark 0x90
+
+# 2. the system: root.squashfs with the changes in system.img over it, and home.img
+image "$app/root.squashfs" /ro squashfs || fail "root.squashfs cannot be opened: is it damaged?"
+for f in system.img home.img; do [ -f "$app/$f" ] || fail "$f is missing"; done
+image "$app/system.img" /rw ext4 || fail "system.img cannot be opened: is it damaged?"
+# changes made to one system hide the files of another: never put them together
+[ "$(cat /ro/etc/thea-base)" = "$(cat /rw/base)" ] || fail "system.img belongs to another version of root.squashfs"
+mount -t overlay -o lowerdir=/ro,upperdir=/rw/upper,workdir=/rw/work overlay /newroot || fail "system.img cannot be used"
+image "$app/home.img" /newroot/home ext4 || fail "home.img cannot be opened: is it damaged?"
+mark 0xD0
+
+# 3. the picture, with the splash screen on a spare console so that the boot text stays behind it
+splash=/newroot/usr/local/lib/trapdoor/splash shown=
+echo 1 > /proc/sys/kernel/printk; chvt 2; printf '\033[?25l' > /dev/tty2
+picture
+n=0; while [ ! -c /dev/fb0 ] && [ $n -lt 30 ]; do sleep 0.1; n=$((n+1)); done
+[ -f $splash/still.raw ] && [ "$(cat /sys/class/graphics/fb0/virtual_size 2>/dev/null)" = 1920,1080 ] &&
+  cat $splash/still.raw > /dev/fb0 && shown=1
+
+# 4. keyboard, mouse and controllers
+sockets
+
+# 5. hand over. /run/app holds the mounts the system stands on, and /run/exit what takes it apart again (app/leave)
+mount -t tmpfs tmpfs /newroot/run
+mkdir -p /newroot/run/app/ro /newroot/run/app/rw /newroot/run/exit
+echo "$folder" > /newroot/run/app/folder
+mount -t tmpfs -o size=8m,mode=700 tmpfs /newroot/run/exit
+mkdir /newroot/run/exit/old /newroot/run/exit/proc /newroot/run/exit/dev /newroot/run/exit/stick
+cp /bin/busybox /leave /newroot/run/exit/
+# the owner's folders, which Linux and bare metal share (docs/app.md)
+for d in roms harddrives floppies shared; do mkdir -p /stick/Amiga/$d; done
+say "system: $folder"
+dmesg > "$app/boot.log"
+mount --move /ro /newroot/run/app/ro; mount --move /rw /newroot/run/app/rw; mount --move /stick /newroot/mnt/usb
+umount /sys/kernel/debug 2>/dev/null
+echo 1 > /sys/class/leds/thea1200:green:hdd/brightness 2>/dev/null
+mount --move /proc /newroot/proc; mount --move /sys /newroot/sys; mount --move /dev /newroot/dev
+chroot /newroot /usr/bin/busybox sh /etc/thea-splash-end.sh "$shown" "$loud" </dev/null >/dev/null 2>&1 &
+exec switch_root /newroot /sbin/init

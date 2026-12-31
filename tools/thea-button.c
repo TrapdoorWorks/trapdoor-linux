@@ -39,7 +39,8 @@ int main(int argc, char **argv)
 				if (!test) {
 					sync();
 					if (restart) execl("/usr/local/sbin/reboot", "reboot", (char *)NULL);
-					else execl("/bin/busybox", "busybox", "poweroff", (char *)NULL);
+					execl("/usr/local/sbin/shutdown", "shutdown", (char *)NULL);      /* the trapdoor app: to its menu */
+					execl("/bin/busybox", "busybox", "poweroff", (char *)NULL);
 					perror("thea-button");
 					return 1;
 				}

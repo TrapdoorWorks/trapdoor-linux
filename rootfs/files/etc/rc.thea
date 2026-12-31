@@ -1,6 +1,6 @@
 #!/bin/sh
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
-mount -t tmpfs tmpfs /run
+[ -d /run/app ] || mount -t tmpfs tmpfs /run      # as a trapdoor app the ramdisk has put it there (docs/app.md)
 mount -t tmpfs tmpfs /tmp
 mkdir -p /dev/pts
 mount -t devpts devpts /dev/pts 2>/dev/null
@@ -14,9 +14,10 @@ for m in sun6i-dma sun4i-i2s snd-soc-hdmi-codec dw-hdmi-i2s-audio snd-soc-simple
 # programs that run as the ordinary user keep shared memory here
 mkdir -p /dev/shm && mount -t tmpfs tmpfs /dev/shm
 # the stick was mounted for root alone: mount it again so that the ordinary user can read and save on it
+# (not as a trapdoor app: the system itself is on it, and it is the user's already)
 u=$(sed -n 's/^sudo:[^:]*:[^:]*:\([^,]*\).*/\1/p' /etc/group)
 set -- $(awk '$2 == "/mnt/usb" { print $1, $3; exit }' /proc/mounts)
-if [ -n "$u" ] && [ -n "$1" ] && i=$(id -u "$u") && umount /mnt/usb; then
+if [ ! -d /run/app ] && [ -n "$u" ] && [ -n "$1" ] && i=$(id -u "$u") && umount /mnt/usb; then
   o=rw,uid=$i,gid=$i; [ "$2" != vfat ] || o=$o,iocharset=ascii
   mount -t "$2" -o "$o" "$1" /mnt/usb || mount -t "$2" "$1" /mnt/usb
 fi

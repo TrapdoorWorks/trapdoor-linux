@@ -1,5 +1,5 @@
 # Ends the splash screen. Run by the startup ramdisk:  thea-splash-end.sh <picture shown: 1 or empty> <console log level>
-P=/mnt/data/splash
+P=/mnt/data/splash; [ -d $P ] || P=/usr/local/lib/trapdoor/splash      # the second: as a trapdoor app
 if [ -n "$1" ]; then
   [ -x $P/warm ] && $P/warm load $P/list
   /usr/bin/busybox modprobe panfrost

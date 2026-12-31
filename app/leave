@@ -1,0 +1,34 @@
+# The end of a trapdoor app: init runs this in its own place once everything else has been stopped (inittab, "restart"), from
+# /run/exit, which is in memory. The system stands on files on the stick, so the stick can only be let go of from outside it.
+# trapdoor does not write to a stick that was not let go of.
+if [ "$1" != out ]; then
+  cd /run/exit || exec /usr/bin/busybox reboot -f
+  ./busybox mount -t proc proc proc
+  ./busybox mount -t devtmpfs dev dev
+  ./busybox pivot_root . old
+  exec ./busybox chroot . /busybox sh /leave out <dev/console >dev/console 2>&1
+fi
+b=/busybox
+say() { echo "[thea-leave] $*" > /dev/kmsg; }
+stick=
+$b mount --move /old/mnt/usb /stick && stick=1
+n=0
+while $b grep -q ' /old' /proc/mounts && [ $n -lt 20 ]; do       # the innermost first
+  for m in $($b awk '$2 ~ /^\/old/ { print $2 }' /proc/mounts | $b sort -r); do $b umount "$m" 2>/dev/null; done
+  n=$((n+1)); $b grep -q ' /old' /proc/mounts && $b sleep 0.3
+done
+$b sync
+# the images were attached by app/init, which leaves detaching them to this
+for l in /dev/loop[0-9]*; do $b losetup -d $l 2>/dev/null; done
+n=0
+while [ -n "$stick" ] && [ $n -lt 30 ]; do
+  $b umount /stick 2>/dev/null && stick=
+  n=$((n+1)); [ -z "$stick" ] || $b sleep 0.3
+done
+if $b grep -q ' /stick ' /proc/mounts; then
+  say "the stick was NOT let go of; still mounted: $($b awk '$2 ~ /^\/(old|stick)/ { print $2 }' /proc/mounts | $b tr '\n' ' ')"
+else
+  say "the stick is clean"
+fi
+$b sync
+while :; do $b reboot -f; $b sleep 1; done

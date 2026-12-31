@@ -1,0 +1,10 @@
+#!/bin/sh
+# Close Linux, let go of the stick (/run/exit/leave) and go to trapdoor's menu. BusyBox's own "poweroff" and "reboot" would
+# leave the stick marked as not ejected. The usual "now", "-h" and "-r" are taken and make no difference.
+for a in "$@"; do
+  case "$a" in now|+0|-h|-P|-H|-r) ;; *) echo "usage: sudo shutdown   (close Linux and go to trapdoor)" >&2; exit 1 ;; esac
+done
+[ "$(id -u)" = 0 ] || { echo "${0##*/}: use sudo" >&2; exit 1; }
+/usr/bin/busybox devmem 0x0700011C 32 0x54484541      # the note that brings the menu up without waiting for the power button
+sync
+kill -QUIT 1 && exec sleep 60

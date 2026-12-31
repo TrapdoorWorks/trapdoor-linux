@@ -1,0 +1,16 @@
+::sysinit:/etc/rc.thea
+
+ttyS0::respawn:-/bin/bash
+tty1::respawn:/usr/bin/busybox sh /etc/thea-amiga.sh
+::respawn:/usr/bin/busybox sh /etc/thea-devperms.sh
+::once:/usr/bin/busybox sh /etc/thea-font.sh
+::once:/usr/bin/setpriv --reuid 1000 --regid 1000 --clear-groups /bin/sh /etc/thea-kickstarts.sh
+::respawn:/usr/local/sbin/thea-button
+::respawn:/usr/bin/busybox sh /etc/thea-watch.sh
+::respawn:/usr/bin/busybox sh /etc/thea-cpu.sh
+::once:/usr/bin/busybox sh /etc/thea-net.sh
+::respawn:/usr/bin/busybox sh /etc/thea-activity.sh
+::ctrlaltdel:/usr/local/sbin/reboot
+::shutdown:/bin/busybox rm -f /var/lib/thea/running
+::shutdown:/usr/local/sbin/thea-shutdown-note
+::restart:/run/exit/busybox sh /run/exit/leave

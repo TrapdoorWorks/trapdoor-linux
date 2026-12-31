@@ -28,3 +28,4 @@ modules.order
 *.stream
 work/
 !installer/start.cmd
+__pycache__/

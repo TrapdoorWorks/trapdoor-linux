@@ -1,0 +1,4 @@
+#!/bin/sh
+# the same as shutdown: Linux is started from trapdoor's menu
+[ $# = 0 ] || { echo "usage: reboot   (bare metal is in trapdoor's menu)" >&2; exit 1; }
+exec /usr/local/sbin/shutdown

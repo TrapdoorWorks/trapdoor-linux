@@ -2,6 +2,7 @@
 """Pack the startup ramdisk.   usage: build.py <modules root> <static arm64 busybox> <thea_nand_blk.ko> <out initramfs.cpio.xz>
 
 With "--installer <init> <thea-install> <thea-menu>" added, pack the installer's ramdisk in place of it.
+With "--app <init> <leave>" added, pack the one of the trapdoor app (app/). It has no NAND driver: give - for that file.
 
 <modules root> is what "make modules_install" wrote (kernel/build.sh leaves it in out/modroot). Only the modules in WANT and
 what they depend on go in. Needs depmod.
@@ -11,16 +12,18 @@ import lzma, os, shutil, stat, subprocess, sys, tempfile, time
 WANT = """leds-gpio display-connector sun8i_tcon_top sun8i-mixer sun4i-tcon sun8i-drm-hdmi sun4i-drm
 phy-sun4i-usb phy-sun50i-usb3 sunxi musb_hdrc xhci-plat-hcd dwc3 ehci-platform ohci-platform usb-storage uas sd_mod usbhid hid-generic
 thea_nand_blk ubi ubifs lzo lzo-rle vfat nls_cp437 nls_ascii nls_utf8 squashfs""".split()
+NOT_IN_APP = 'thea_nand_blk ubi ubifs lzo lzo-rle'.split()
 
 def name(p): return os.path.basename(p)[:-3].replace('-', '_')
 
-def main(modroot, busybox, nandko, out, init_file=None, tool=None, menu=None):
+def main(modroot, busybox, nandko, out, init_file=None, tool=None, menu=None, leave=None):
     rel, = os.listdir(os.path.join(modroot, 'lib/modules'))
     src = os.path.join(modroot, 'lib/modules', rel)
     with tempfile.TemporaryDirectory() as t:
         full = os.path.join(t, 'full'); dst = os.path.join(full, 'lib/modules', rel)
         shutil.copytree(src, dst, symlinks=True, ignore=shutil.ignore_patterns('build', 'source'))
-        os.makedirs(dst + '/extra', exist_ok=True); shutil.copy(nandko, dst + '/extra/thea_nand_blk.ko')
+        os.makedirs(dst + '/extra', exist_ok=True)
+        if not leave: shutil.copy(nandko, dst + '/extra/thea_nand_blk.ko')
         subprocess.check_call(['depmod', '-b', full, rel])
         deps = {}
         for line in open(dst + '/modules.dep'):
@@ -30,9 +33,10 @@ def main(modroot, busybox, nandko, out, init_file=None, tool=None, menu=None):
             if m in deps and m not in need:
                 need.append(m)
                 for d in deps[m][1]: add(d)
-        for m in WANT + (['exfat', 'nvmem_sunxi_sid', 'evdev'] if tool else []):
+        want = [m for m in WANT if m not in NOT_IN_APP] + ['exfat', 'overlay'] if leave else WANT
+        for m in want + (['exfat', 'nvmem_sunxi_sid', 'evdev'] if tool else []):
             add(m.replace('-', '_'))       # not in modules.dep: built into the kernel, or not built
-        if 'thea_nand_blk' not in need: sys.exit('thea_nand_blk is missing')
+        if not leave and 'thea_nand_blk' not in need: sys.exit('thea_nand_blk is missing')
         root = os.path.join(t, 'rd')
         for d in 'bin dev etc mnt newroot proc rw sbin sys tmp lib/modules'.split(): os.makedirs(os.path.join(root, d), exist_ok=True)
         md = os.path.join(root, 'lib/modules', rel)
@@ -43,6 +47,7 @@ def main(modroot, busybox, nandko, out, init_file=None, tool=None, menu=None):
             if os.path.exists(os.path.join(dst, f)): shutil.copy(os.path.join(dst, f), md)
         subprocess.check_call(['depmod', '-b', root, rel])
         shutil.copy(busybox, root + '/bin/busybox'); os.chmod(root + '/bin/busybox', 0o755)
+        if leave: shutil.copy(leave, root + '/leave')
         for src_path, name_in in ((tool, 'thea-install'), (menu, 'thea-menu')):
             if src_path: shutil.copy(src_path, root + '/bin/' + name_in); os.chmod(root + '/bin/' + name_in, 0o755)
         if menu:    # the picture behind the menu, kept beside the menu's source
@@ -80,5 +85,6 @@ def cpio(root):
 if __name__ == '__main__':
     a = sys.argv[1:]
     if len(a) == 8 and a[4] == '--installer': main(*a[:4], *a[5:])
+    elif len(a) == 7 and a[4] == '--app': main(*a[:4], a[5], leave=a[6])
     elif len(a) == 4: main(*a)
     else: sys.exit(__doc__)

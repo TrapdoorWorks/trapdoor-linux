@@ -25,19 +25,23 @@ if [ "$cols" -ge 107 ]; then
   printf '\n'
 fi
 printf '  Trapdoor Linux %s%s\n' "$ver" "${ip:+      Network: $ip}"
-new=$(thea-updatecheck --notice 2>/dev/null)
-[ -z "$new" ] || printf '  \033[33m%s\033[0m\n' "$new"
 printf '\n'
 printf '  \033[7mamiga\033[27m                           start Amiberry without a configuration\n'
+printf '  amiga [name]                    start Amiberry with a configuration\n'
 printf '  thea-autostart on [name] | off  start it by itself, with a configuration\n'
-printf '  thea-updatecheck on | off       tell me about new versions\n'
+if [ ! -d /run/app ]; then
 printf '  sudo thea-backup                back the machine up to the USB stick\n'
 printf '  sudo thea-restore               put a backup back (erases first, and asks)\n'
 printf '  sudo thea-update                install the update on the USB stick\n'
+fi
 printf '  sudo ...                        administer this machine (your password)\n'
+if [ -d /run/app ]; then
+printf '  sudo shutdown                   close Linux and go to trapdoor\n'
+else
 printf '  sudo reboot                     restart\n'
 printf '  sudo reboot baremetal           restart into bare metal (from the USB stick)\n'
 printf '  sudo poweroff                   shut down\n'
+fi
 printf '\n'
 printf '  After going online, Stop, Quit and the side button hang Amiberry (its bug).\n'
 printf '  It is then stopped for you in a few seconds.\n\n'

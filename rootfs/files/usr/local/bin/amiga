@@ -22,6 +22,7 @@ case "$1" in
        set -- -f "$configs/$name.uae" -G
      fi ;;
 esac
+[ ! -f /etc/thea-kickstarts.sh ] || sh /etc/thea-kickstarts.sh      # the trapdoor app: Kickstarts put on the stick since the start
 trap : INT TERM      # outlive Ctrl+C, so the lines after Amiberry still run
 # there is no desktop session to make this folder, and the graphics libraries complain without it
 if [ -z "$XDG_RUNTIME_DIR" ]; then
